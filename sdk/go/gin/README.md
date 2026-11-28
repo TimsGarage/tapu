@@ -2,6 +2,10 @@
 
 Gin middleware for verifying [Tapu](https://github.com/timsgarage/tapu) access tokens in any Go/Gin backend.
 
+The actual token verification lives in the framework-free module
+[`sdk/go/jose`](../jose) (`github.com/timsgarage/tapu/sdk/go/tapujwt`) — use that
+directly for non-gin backends. This package wraps it with gin middleware.
+
 ## Install
 
 ```bash

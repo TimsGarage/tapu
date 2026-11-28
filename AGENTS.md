@@ -7,8 +7,12 @@ JWKS: `{issuer}/.well-known/jwks.json`. Scopes: `openid profile`. No refresh tok
 
 | Library | Path | Import | Use |
 |---------|------|--------|-----|
-| Go/Gin middleware | `sdk/go/gin/` | `github.com/timsgarage/tapu/sdk/go/gin` | Verifies Tapu JWTs via JWKS |
+| Go token verifier (framework-free) | `sdk/go/tapujwt/` | `github.com/timsgarage/tapu/sdk/go/tapujwt` | JWKS + EdDSA verification of Tapu JWTs, no gin |
+| Go/Gin middleware | `sdk/go/gin/` | `github.com/timsgarage/tapu/sdk/go/gin` | Gin wrapper around `sdk/go/tapujwt` |
 | Svelte/npm auth | `sdk/svelte/` | `@timsgarage/svelte-auth/direct` · `@timsgarage/svelte-auth/backend` | Svelte 5 auth (PKCE or backend) |
+
+For non-gin Go backends (stdlib `net/http` etc.) use `sdk/go/tapujwt` directly:
+`tapujwt.NewVerifier(tapujwt.Config{IssuerURL, Audience})` → `verifier.Verify(ctx, token)`.
 
 ## Pick a pattern
 

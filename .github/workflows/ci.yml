@@ -116,6 +116,46 @@ jobs:
             - name: Scan Go dependencies
               run: govulncheck ./...
 
+    # ── tapujwt module (sdk/go/tapujwt, framework-free token verification) ──
+    go-tapujwt-library:
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: sdk/go/tapujwt
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Go
+              uses: actions/setup-go@v5
+              with:
+                  go-version-file: sdk/go/tapujwt/go.mod
+                  cache: true
+                  cache-dependency-path: sdk/go/tapujwt/go.sum
+
+            - name: Check formatting
+              run: |
+                  files="$(gofmt -l .)"
+                  if [ -n "$files" ]; then
+                      echo "Not formatted: $files"
+                      exit 1
+                  fi
+
+            - name: Run vet
+              run: go vet ./...
+
+            - name: Run tests
+              run: go test -race -cover ./...
+
+            - name: Build
+              run: go build ./...
+
+            - name: Install govulncheck
+              run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+            - name: Scan Go dependencies
+              run: govulncheck ./...
+
     # ── Svelte library (sdk/svelte, npm package) ─────────────
     svelte-library:
         runs-on: ubuntu-latest

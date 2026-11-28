@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/timsgarage/tapu/sdk/go/tapujwt"
 )
 
 // contextKey is the key used to store verified claims in the Gin context.
@@ -77,7 +78,6 @@ func DefaultDevClaims(audience string) *Claims {
 //	    Audience:  "my-api",
 //	})
 //	if err != nil { log.Fatal(err) }
-//
 //	router := gin.Default()
 //	router.Use(mw.AuthRequired())
 //	// or for specific route groups:
@@ -117,21 +117,16 @@ func NewMiddleware(cfg Config) (*Middleware, error) {
 		return m, nil
 	}
 
-	httpClient := cfg.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 10 * time.Second}
+	verifier, err := tapujwt.NewVerifier(tapujwt.Config{
+		IssuerURL:      issuer,
+		Audience:       audience,
+		HTTPClient:     cfg.HTTPClient,
+		JWKSRefreshTTL: cfg.JWKSRefreshTTL,
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	refreshTTL := cfg.JWKSRefreshTTL
-	if refreshTTL <= 0 {
-		refreshTTL = 5 * time.Minute
-	}
-
-	m.keySet = newKeySet(
-		issuer+"/.well-known/jwks.json",
-		httpClient,
-		refreshTTL,
-	)
+	m.verifier = verifier
 
 	return m, nil
 }
@@ -151,7 +146,7 @@ func checkDevModeAllowed() error {
 type Middleware struct {
 	issuer    string
 	audience  string
-	keySet    *keySet
+	verifier  *tapujwt.Verifier
 	devMode   bool
 	devClaims *Claims
 }
@@ -227,49 +222,7 @@ func (m *Middleware) VerifyToken(ctx context.Context, rawToken string) (*Claims,
 		claims.IssuedAt = jwt.NewNumericDate(time.Now())
 		return &claims, nil
 	}
-	if rawToken == "" {
-		return nil, errMissingToken
-	}
-
-	claims := &Claims{}
-
-	parsed, err := jwt.ParseWithClaims(
-		rawToken,
-		claims,
-		func(token *jwt.Token) (any, error) {
-			kid, _ := token.Header["kid"].(string)
-			if kid == "" {
-				return nil, errMissingKeyID
-			}
-			return m.keySet.get(ctx, kid)
-		},
-		jwt.WithValidMethods([]string{"EdDSA"}),
-		jwt.WithIssuer(m.issuer),
-		jwt.WithExpirationRequired(),
-	)
-
-	if err != nil || !parsed.Valid {
-		return nil, errInvalidToken
-	}
-
-	if claims.TokenType != "access_token" {
-		return nil, errNotAccessToken
-	}
-
-	if m.audience != "" {
-		found := false
-		for _, aud := range claims.Audience {
-			if aud == m.audience {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, errAudienceMismatch
-		}
-	}
-
-	return claims, nil
+	return m.verifier.Verify(ctx, rawToken)
 }
 
 // verify extracts and validates a Bearer access token from the request.
@@ -278,53 +231,7 @@ func (m *Middleware) verify(r *http.Request) (*Claims, error) {
 	if rawToken == "" {
 		return nil, errMissingToken
 	}
-
-	if m.devMode {
-		claims := *m.devClaims
-		claims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(24 * time.Hour))
-		claims.IssuedAt = jwt.NewNumericDate(time.Now())
-		return &claims, nil
-	}
-
-	claims := &Claims{}
-
-	parsed, err := jwt.ParseWithClaims(
-		rawToken,
-		claims,
-		func(token *jwt.Token) (any, error) {
-			kid, _ := token.Header["kid"].(string)
-			if kid == "" {
-				return nil, errMissingKeyID
-			}
-			return m.keySet.get(context.Background(), kid)
-		},
-		jwt.WithValidMethods([]string{"EdDSA"}),
-		jwt.WithIssuer(m.issuer),
-		jwt.WithExpirationRequired(),
-	)
-
-	if err != nil || !parsed.Valid {
-		return nil, errInvalidToken
-	}
-
-	if claims.TokenType != "access_token" {
-		return nil, errNotAccessToken
-	}
-
-	if m.audience != "" {
-		found := false
-		for _, aud := range claims.Audience {
-			if aud == m.audience {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, errAudienceMismatch
-		}
-	}
-
-	return claims, nil
+	return m.VerifyToken(r.Context(), rawToken)
 }
 
 func bearerToken(r *http.Request) string {

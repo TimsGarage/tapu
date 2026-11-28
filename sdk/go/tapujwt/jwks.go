@@ -1,4 +1,4 @@
-package tapugin
+package tapujwt
 
 import (
 	"context"
@@ -11,8 +11,11 @@ import (
 	"time"
 )
 
-// jwksDocument mirrors the JSON structure served by Tapu's
-// /.well-known/jwks.json endpoint.
+// JWKSPath is the well-known path of Tapu's JSON Web Key Set, relative to
+// the issuer URL.
+const JWKSPath = "/.well-known/jwks.json"
+
+// jwksDocument mirrors the JSON structure served by Tapu's JWKS endpoint.
 type jwksDocument struct {
 	Keys []jwkKey `json:"keys"`
 }
@@ -26,10 +29,10 @@ type jwkKey struct {
 	X         string `json:"x"`
 }
 
-// keySet manages a cached set of Ed25519 public keys fetched from
-// the Tapu JWKS endpoint. It refreshes keys periodically and on-demand
-// when an unknown kid is encountered.
-type keySet struct {
+// KeySet manages a cached set of Ed25519 public keys fetched from a JWKS
+// endpoint. It refreshes keys periodically and on-demand when an unknown
+// kid is encountered. Safe for concurrent use.
+type KeySet struct {
 	jwksURL    string
 	httpClient *http.Client
 
@@ -39,12 +42,17 @@ type keySet struct {
 	refreshTTL time.Duration
 }
 
-func newKeySet(
-	jwksURL string,
-	httpClient *http.Client,
-	refreshTTL time.Duration,
-) *keySet {
-	return &keySet{
+// NewKeySet creates a KeySet for the given JWKS URL. If httpClient is nil,
+// a default client with a 10-second timeout is used. If refreshTTL <= 0,
+// it defaults to 5 minutes.
+func NewKeySet(jwksURL string, httpClient *http.Client, refreshTTL time.Duration) *KeySet {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 10 * time.Second}
+	}
+	if refreshTTL <= 0 {
+		refreshTTL = 5 * time.Minute
+	}
+	return &KeySet{
 		jwksURL:    jwksURL,
 		httpClient: httpClient,
 		keys:       make(map[string]ed25519.PublicKey),
@@ -52,9 +60,9 @@ func newKeySet(
 	}
 }
 
-// get returns the public key for the given key ID. If the key is
-// unknown or the cache is stale, it refreshes from the JWKS endpoint.
-func (ks *keySet) get(ctx context.Context, kid string) (ed25519.PublicKey, error) {
+// Get returns the public key for the given key ID. If the key is unknown or
+// the cache is stale, it refreshes from the JWKS endpoint first.
+func (ks *KeySet) Get(ctx context.Context, kid string) (ed25519.PublicKey, error) {
 	ks.mu.RLock()
 	key, ok := ks.keys[kid]
 	stale := time.Since(ks.fetchedAt) > ks.refreshTTL
@@ -64,7 +72,7 @@ func (ks *keySet) get(ctx context.Context, kid string) (ed25519.PublicKey, error
 		return key, nil
 	}
 
-	if err := ks.refresh(ctx); err != nil {
+	if err := ks.Refresh(ctx); err != nil {
 		// If we have a cached key, return it even if refresh failed.
 		ks.mu.RLock()
 		key, ok = ks.keys[kid]
@@ -86,22 +94,19 @@ func (ks *keySet) get(ctx context.Context, kid string) (ed25519.PublicKey, error
 	return key, nil
 }
 
-func (ks *keySet) refresh(ctx context.Context) error {
+// Refresh fetches the JWKS document and replaces the cached keys. It is a
+// no-op if the cache is still fresh.
+func (ks *KeySet) Refresh(ctx context.Context) error {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	// Double-check after acquiring write lock — another goroutine
-	// may have refreshed while we waited.
+	// Double-check after acquiring the write lock — another goroutine may
+	// have refreshed while we waited.
 	if time.Since(ks.fetchedAt) <= ks.refreshTTL && len(ks.keys) > 0 {
 		return nil
 	}
 
-	req, err := http.NewRequestWithContext(
-		ctx,
-		http.MethodGet,
-		ks.jwksURL,
-		nil,
-	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ks.jwksURL, nil)
 	if err != nil {
 		return fmt.Errorf("create JWKS request: %w", err)
 	}
@@ -114,10 +119,7 @@ func (ks *keySet) refresh(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf(
-			"JWKS endpoint returned status %d",
-			resp.StatusCode,
-		)
+		return fmt.Errorf("JWKS endpoint returned status %d", resp.StatusCode)
 	}
 
 	var doc jwksDocument

@@ -29,14 +29,14 @@ func testKeyPair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey, string) {
 // mockJWKSServer serves a JWKS document with the given public key.
 func mockJWKSServer(t *testing.T, pub ed25519.PublicKey, kid string) *httptest.Server {
 	t.Helper()
-	doc := jwksDocument{
-		Keys: []jwkKey{{
-			KeyType:   "OKP",
-			Curve:     "Ed25519",
-			Use:       "sig",
-			Algorithm: "EdDSA",
-			KeyID:     kid,
-			X:         base64.RawURLEncoding.EncodeToString(pub),
+	doc := map[string]any{
+		"keys": []map[string]string{{
+			"kty": "OKP",
+			"crv": "Ed25519",
+			"use": "sig",
+			"alg": "EdDSA",
+			"kid": kid,
+			"x":   base64.RawURLEncoding.EncodeToString(pub),
 		}},
 	}
 	body, _ := json.Marshal(doc)
