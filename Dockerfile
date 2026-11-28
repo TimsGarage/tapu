@@ -8,7 +8,7 @@ RUN npm ci
 COPY web/frontend/ ./
 RUN npm run build
 
-FROM golang:1.27.2-alpine AS go-build
+FROM golang:1.27.4-alpine AS go-build
 
 WORKDIR /src
 

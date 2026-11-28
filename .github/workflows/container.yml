@@ -2,23 +2,56 @@ name: Container image
 
 on:
     push:
-        branches:
-            - main
         tags:
             - "v*"
     workflow_dispatch:
+        inputs:
+            tag:
+                description: "Release tag (e.g. v0.2.0). Created and pushed if it does not exist yet."
+                required: true
 
 permissions:
-    contents: read
+    contents: write
     packages: write
 
 jobs:
-    build-and-push:
+    ensure-tag:
         runs-on: ubuntu-latest
-
+        outputs:
+            tag: ${{ steps.resolve.outputs.tag }}
         steps:
             - name: Check out repository
               uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+
+            - name: Resolve or create tag
+              id: resolve
+              env:
+                  TAG: ${{ github.event.inputs.tag }}
+              run: |
+                  tag="${TAG:-${GITHUB_REF_NAME}}"
+                  if [ -z "$tag" ]; then
+                      echo "No tag provided" >&2
+                      exit 1
+                  fi
+                  if git rev-parse "$tag" >/dev/null 2>&1; then
+                      echo "Tag $tag already exists"
+                  else
+                      echo "Creating tag $tag"
+                      git tag "$tag"
+                      git push origin "$tag"
+                  fi
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+    build-and-push:
+        needs: ensure-tag
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+              with:
+                  ref: ${{ needs.ensure-tag.outputs.tag }}
 
             - name: Set up QEMU
               uses: docker/setup-qemu-action@v3
@@ -39,10 +72,8 @@ jobs:
               with:
                   images: ghcr.io/${{ github.repository }}
                   tags: |
-                      type=ref,event=branch
-                      type=ref,event=tag
-                      type=sha,prefix=sha-
-                      type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+                      type=semver,pattern={{version}},value=${{ needs.ensure-tag.outputs.tag }}
+                      type=raw,value=latest,enable=${{ needs.ensure-tag.outputs.tag == format('v{0}.{1}.{2}', 0, 0, 0) }}
 
             - name: Build and push image
               uses: docker/build-push-action@v6
