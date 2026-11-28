@@ -17,24 +17,36 @@ coverage.out
 *.swp
 .DS_Store
 
-# Frontend dependencies for later phases
+# ── Node / SvelteKit (global) ──────────────────────────────
 node_modules/
 dist/
+build/
+.svelte-kit/
+.output/
+.vercel/
+.netlify/
+.wrangler/
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
 
-web/frontend/node_modules/
+# ── Admin UI build output ──────────────────────────────────
 internal/adminui/dist/*
 !internal/adminui/dist/placeholder.txt
 
-e2e/node_modules/
+# ── Web frontend ───────────────────────────────────────────
+web/frontend/.env
+
+# ── SDK libraries ──────────────────────────────────────────
+sdk/svelte/.env
+
+# ── E2E ────────────────────────────────────────────────────
+e2e/.env
 e2e/.generated.json
+e2e/node_modules/
 e2e/playwright-report/
 e2e/test-results/
 
-examples/sveltekit-spa/.env
-examples/sveltekit-spa/node_modules/
-examples/sveltekit-spa/build/
-examples/sveltekit-spa/.svelte-kit/
-examples/go-sveltekit/frontend/.env
-examples/go-sveltekit/frontend/node_modules/
-examples/go-sveltekit/frontend/.svelte-kit/
-examples/go-sveltekit/frontend/build/
+# ── Examples ───────────────────────────────────────────────
+examples/*/.env
+examples/*/frontend/.env
+examples/gin-backend/gin-backend

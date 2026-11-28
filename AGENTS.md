@@ -1,0 +1,72 @@
+# Tapu — LLM Integration Cheat Sheet
+
+Tapu is a self-hosted OAuth 2.0/OIDC IAM. EdDSA JWTs, Auth Code + PKCE S256 only.
+JWKS: `{issuer}/.well-known/jwks.json`. Scopes: `openid profile`. No refresh tokens.
+
+## Libraries (all inside this repo)
+
+| Library | Path | Import | Use |
+|---------|------|--------|-----|
+| Go/Gin middleware | `sdk/go/gin/` | `github.com/timsgarage/tapu/sdk/go/gin` | Verifies Tapu JWTs via JWKS |
+| Svelte/npm auth | `sdk/svelte/` | `@tapu/svelte-auth/direct` · `@tapu/svelte-auth/backend` | Svelte 5 auth (PKCE or backend) |
+
+## Pick a pattern
+
+- **Has a backend?** → backend mode (opaque HttpOnly cookie, XSS-safe). Recommended.
+- **Pure SPA, no backend?** → direct PKCE mode (tokens in sessionStorage, needs strict CSP).
+
+## Go/Gin backend (`sdk/go/gin`)
+
+```go
+import tapugin "github.com/timsgarage/tapu/sdk/go/gin"
+
+mw, _ := tapugin.NewMiddleware(tapugin.Config{IssuerURL: "https://auth.example.com", Audience: "my-api"})
+api := r.Group("/api"); api.Use(mw.AuthRequired())
+// handlers: tapugin.SubjectFromContext(c), tapugin.ClaimsFromContext(c)
+// scopes: mw.RequireScope("admin")  // one-off: mw.VerifyToken(ctx, token)
+```
+
+## Svelte frontend (`sdk/svelte`)
+
+```ts
+// Direct:
+import { createDirectAuth } from '@tapu/svelte-auth/direct';
+const auth = createDirectAuth({ issuerUrl, clientId, audience, redirectUri });
+// auth.login(returnTo?) · auth.completeLogin() on /auth/callback · auth.logout() · auth.loadUserInfo()
+
+// Backend:
+import { createBackendAuth } from '@tapu/svelte-auth/backend';
+const auth = createBackendAuth({ apiBaseUrl, authPrefix: '/auth', apiPrefix: '/api' });
+// auth.init() on mount · auth.login() · auth.logout() · auth.api('/todos', {method:'POST', body})
+```
+
+## SvelteKit v3 rules
+
+- Config in `sveltekit()` plugin inside `vite.config.ts` — NOT `svelte.config.js`
+- `#lib` not `$lib` (add `"imports": {"#lib/*": "./src/lib/*"}` to package.json)
+- `app.html` needs `%sveltekit.head%` + `%sveltekit.body%`
+- Deps: `svelte ^5.57.1`, `@sveltejs/kit ^3.0.0`, `vite ^8.3.0`, `typescript ^6.0.3`
+- SPA: `adapter-static` with `fallback: 'index.html'`, CSP `mode: 'hash'`
+- Link the library in examples via `"@tapu/svelte-auth": "file:../sdk/svelte"` (or `file:../../sdk/svelte` from nested)
+
+## Working examples (all in `examples/`)
+
+- `examples/sveltekit-spa/` — direct PKCE (oidc-client-ts)
+- `examples/svelte-direct-spa/` — direct PKCE with `@tapu/svelte-auth`
+- `examples/gin-backend/` — Gin backend (`sdk/go/gin`) + SvelteKit frontend
+
+## Dev mode (skip local Tapu for development)
+
+- Gin: `Config{DevMode: true}` — any Bearer token accepted, returns
+  `DefaultDevClaims()` (iss=`tapu-dev.local`). Blocked if `APP_ENV=production`.
+  Example: `DEV_MODE=true` in `examples/gin-backend/.env`.
+- Svelte direct: `devMode: true` in config — `login()` creates a fake session
+  instantly. Example: `PUBLIC_DEV_MODE=true` in `examples/svelte-direct-spa/.env`.
+- Never enable dev mode in production.
+
+## Security rules
+
+- Never localStorage. sessionStorage only in direct mode.
+- Backend mode: HttpOnly + SameSite=Lax cookies, CSRF on all mutations.
+- Use `sub` claim as the user ID in your app's database.
+- Register services + OAuth clients in Tapu admin UI (`/admin`) first.

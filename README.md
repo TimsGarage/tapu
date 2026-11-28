@@ -17,7 +17,7 @@ It provides one central login, browser single sign-on, service-level access cont
 - User-to-service access assignments
 - Client-to-service access assignments
 - Svelte administration UI
-- Go backend integration SDK
+- Go/Gin and Svelte integration libraries (`sdk/go/gin`, `sdk/svelte`)
 - SvelteKit integration examples
 - Audit events
 - PostgreSQL persistence
@@ -135,10 +135,17 @@ Recommended for most applications.
 - CSRF-protected API requests
 - Credentialed CORS for separate frontend and API origins
 
+Libraries:
+
+```text
+sdk/go/gin       — Go/Gin middleware (verifies Tapu JWTs)
+sdk/svelte       — Svelte auth (@tapu/svelte-auth)
+```
+
 Example:
 
 ```text
-examples/go-sveltekit
+examples/gin-backend
 ```
 
 ### Browser-only SvelteKit
@@ -154,6 +161,7 @@ Example:
 
 ```text
 examples/sveltekit-spa
+examples/svelte-direct-spa   (uses @tapu/svelte-auth)
 ```
 
 ## Development checks

@@ -10,9 +10,9 @@ permissions:
     contents: read
 
 jobs:
-    test:
+    # ── Main Go module (IAM server) ──────────────────────────
+    go-main:
         runs-on: ubuntu-latest
-
         steps:
             - name: Check out repository
               uses: actions/checkout@v4
@@ -41,6 +41,26 @@ jobs:
             - name: Run tests
               run: go test -race -cover ./...
 
+            - name: Build commands
+              run: |
+                  go build ./cmd/iam-server
+                  go build ./cmd/iam-migrate
+                  go build ./cmd/iam-keygen
+                  go build ./cmd/iamctl
+
+            - name: Install govulncheck
+              run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+            - name: Scan Go dependencies
+              run: govulncheck ./...
+
+    # ── Admin UI (SvelteKit) ─────────────────────────────────
+    web-frontend:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
             - name: Set up Node
               uses: actions/setup-node@v4
               with:
@@ -56,16 +76,139 @@ jobs:
               working-directory: web/frontend
               run: npm run build
 
-            - name: Build commands
+    # ── Go/Gin library (sdk/go/gin, separate module) ─────────
+    go-gin-library:
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: sdk/go/gin
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Go
+              uses: actions/setup-go@v5
+              with:
+                  go-version-file: sdk/go/gin/go.mod
+                  cache: true
+                  cache-dependency-path: sdk/go/gin/go.sum
+
+            - name: Check formatting
               run: |
-                  go build ./cmd/iam-server
-                  go build ./cmd/iam-migrate
-                  go build ./cmd/iam-keygen
-                  go build ./cmd/iamctl
-                  go build ./examples/go-svelte/cmd/server
+                  files="$(gofmt -l .)"
+                  if [ -n "$files" ]; then
+                    echo "Not formatted: $files"
+                    exit 1
+                  fi
 
-            - name: Install govulncheck
-              run: go install golang.org/x/vuln/cmd/govulncheck@latest
+            - name: Run vet
+              run: go vet ./...
 
-            - name: Scan Go dependencies
-              run: govulncheck ./...
+            - name: Run tests
+              run: go test -race -cover ./...
+
+            - name: Build
+              run: go build ./...
+
+    # ── Svelte library (sdk/svelte, npm package) ─────────────
+    svelte-library:
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: sdk/svelte
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: npm
+                  cache-dependency-path: sdk/svelte/package-lock.json
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Type-check
+              run: npx tsc --noEmit -p tsconfig.json
+
+            - name: Run tests
+              run: npx vitest run
+
+    # ── Example: gin-backend (Go + SvelteKit frontend) ───────
+    example-gin-backend:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Go
+              uses: actions/setup-go@v5
+              with:
+                  go-version-file: examples/gin-backend/go.mod
+                  cache: true
+                  cache-dependency-path: examples/gin-backend/go.sum
+
+            - name: Build gin backend
+              working-directory: examples/gin-backend
+              run: go build ./...
+
+            - name: Set up Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: npm
+                  cache-dependency-path: examples/gin-backend/frontend/package-lock.json
+
+            - name: Install frontend dependencies
+              working-directory: examples/gin-backend/frontend
+              run: npm ci
+
+            - name: Build frontend
+              working-directory: examples/gin-backend/frontend
+              run: npm run build
+
+    # ── Example: svelte-direct-spa (SvelteKit SPA) ────────────
+    example-direct-spa:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: npm
+                  cache-dependency-path: examples/svelte-direct-spa/package-lock.json
+
+            - name: Install dependencies
+              working-directory: examples/svelte-direct-spa
+              run: npm ci
+
+            - name: Build
+              working-directory: examples/svelte-direct-spa
+              run: npm run build
+
+    # ── Example: sveltekit-spa (existing) ────────────────────
+    example-sveltekit-spa:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: npm
+                  cache-dependency-path: examples/sveltekit-spa/package-lock.json
+
+            - name: Install dependencies
+              working-directory: examples/sveltekit-spa
+              run: npm ci
+
+            - name: Build
+              working-directory: examples/sveltekit-spa
+              run: npm run build

@@ -257,21 +257,17 @@ Redirect URIs must match exactly, including:
 - Port
 - Path
 
-## Add the Go SDK
+## Add the Go/Gin library
 
-If the SDK is part of the same repository:
+The Gin middleware library lives in this repository at `sdk/go/gin`:
 
 ```go
-import "github.com/your-user/your-iam/sdk/go/authsdk"
+import tapugin "github.com/timsgarage/tapu/sdk/go/gin"
 ```
-
-For a separate repository, add the IAM module:
 
 ```bash
-go get github.com/your-user/your-iam/sdk/go/authsdk
+go get github.com/timsgarage/tapu/sdk/go/gin
 ```
-
-Private repositories may require Git authentication and `GOPRIVATE` configuration.
 
 ## Configure the Go API
 
@@ -279,168 +275,46 @@ Set environment variables:
 
 ```dotenv
 IAM_ISSUER_URL=https://auth.example.com
-IAM_CLIENT_ID=replace-with-client-id
-IAM_CLIENT_SECRET=replace-with-client-secret
-IAM_REDIRECT_URL=https://api.example.com/auth/callback
 IAM_AUDIENCE=project-a-api
 APP_FRONTEND_URL=https://app.example.com
 ```
 
-Never expose `IAM_CLIENT_SECRET` to Svelte or any browser-delivered code.
-
-Create the SDK client:
+Create the middleware:
 
 ```go
-authClient, err := authsdk.New(
-    context.Background(),
-    authsdk.Config{
-        IssuerURL:     os.Getenv("IAM_ISSUER_URL"),
-        ClientID:      os.Getenv("IAM_CLIENT_ID"),
-        ClientSecret:  os.Getenv("IAM_CLIENT_SECRET"),
-        RedirectURL:   os.Getenv("IAM_REDIRECT_URL"),
-        Audience:      os.Getenv("IAM_AUDIENCE"),
-        AfterLoginURL: os.Getenv("APP_FRONTEND_URL"),
-        AllowedOrigins: []string{
-            os.Getenv("APP_FRONTEND_URL"),
-        },
-        SecureCookies: true,
-    },
-)
+mw, err := tapugin.NewMiddleware(tapugin.Config{
+    IssuerURL: os.Getenv("IAM_ISSUER_URL"),
+    Audience:  os.Getenv("IAM_AUDIENCE"),
+})
 if err != nil {
     log.Fatal(err)
 }
 ```
 
-`SecureCookies` must be `true` in production.
-
 ## Register authentication routes
 
-Using gin needs a middleware adapter:
+```go
+router := gin.New()
+router.Use(gin.Recovery())
 
-```golang
-package httpmiddleware
+api := router.Group("/api")
+api.Use(mw.AuthRequired())
 
-import (
-	"net/http"
-
-	"github.com/gin-gonic/gin"
-)
-
-type StandardMiddleware func(http.Handler) http.Handler
-
-func FromStandard(
-	middleware StandardMiddleware,
-) gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		reachedNextHandler := false
-
-		next := http.HandlerFunc(func(
-			_ http.ResponseWriter,
-			request *http.Request,
-		) {
-			reachedNextHandler = true
-			ctx.Request = request
-		})
-
-		middleware(next).ServeHTTP(
-			ctx.Writer,
-			ctx.Request,
-		)
-
-		if !reachedNextHandler {
-			ctx.Abort()
-			return
-		}
-
-		ctx.Next()
-	}
-}
+api.GET("/me", func(c *gin.Context) {
+    subject, _ := tapugin.SubjectFromContext(c)
+    username, _ := tapugin.UsernameFromContext(c)
+    c.JSON(http.StatusOK, gin.H{
+        "subject":  subject,
+        "username": username,
+    })
+})
 ```
 
-The router would look like:
+Store `subject` as the IAM user reference. Do not use the username as a permanent database identifier because usernames may change.
 
-```golang
-    router := gin.New()
-    router.Use(gin.Recovery())
+For local development without a running Tapu instance, use `Config{DevMode: true}` (blocked when `APP_ENV=production`).
 
-    router.Use(
-        httpmiddleware.FromStandard(
-            authClient.CORS,
-        ),
-    )
-
-    router.GET(
-        "/auth/login",
-        gin.WrapF(authClient.LoginHandler),
-    )
-    router.GET(
-        "/auth/callback",
-        gin.WrapF(authClient.CallbackHandler),
-    )
-    router.GET(
-        "/api/auth/me",
-        gin.WrapF(authClient.CurrentUserHandler),
-    )
-    router.POST(
-        "/api/auth/logout",
-        gin.WrapF(authClient.LogoutHandler),
-    )
-
-    authenticated := router.Group("/api")
-    authenticated.Use(
-        httpmiddleware.FromStandard(
-            authClient.RequireAuthentication,
-        ),
-    )
-
-    mutations := authenticated.Group("/todos")
-    mutations.Use(
-        httpmiddleware.FromStandard(
-            authClient.RequireCSRF,
-        ),
-    )
-
-    mutations.GET("", listTodos)
-    mutations.POST("", createTodo)
-    mutations.PUT("/:todoID", updateTodo)
-    mutations.DELETE("/:todoID", deleteTodo)
-```
-
-Retrieve the Identity:
-
-```golang
-func privateHandler(ctx *gin.Context) {
-	identity, ok := authsdk.IdentityFromContext(
-		ctx.Request.Context(),
-	)
-
-    // Similar for access token
-    // accessToken, ok := authsdk.AccessTokenFromContext(
-        // ctx.Request.Context(),
-    // )
-	if !ok {
-		ctx.JSON(
-			http.StatusUnauthorized,
-			gin.H{
-				"error": "unauthenticated",
-			},
-		)
-		return
-	}
-
-	ctx.JSON(
-		http.StatusOK,
-		gin.H{
-			"subject":  identity.Subject,
-			"username": identity.Username,
-			"audience": identity.Audience,
-			"scope":    identity.Scope,
-		},
-	)
-}
-```
-
-Store `identity.Subject` as the IAM user reference. Do not use the username as a permanent database identifier because usernames may change.
+See `examples/gin-backend/` for a complete Gin + SvelteKit application.
 
 ## Configure the Svelte frontend
 
