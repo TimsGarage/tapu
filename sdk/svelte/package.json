@@ -1,0 +1,55 @@
+{
+  "name": "@tapu/svelte-auth",
+  "version": "0.1.0",
+  "description": "Svelte authentication library for Tapu IAM — direct (PKCE) or via a backend (opaque session)",
+  "type": "module",
+  "svelte": "./src/index.svelte.ts",
+  "main": "./src/index.ts",
+  "module": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "svelte": "./src/index.svelte.ts",
+      "default": "./src/index.ts"
+    },
+    "./direct": {
+      "types": "./src/direct/index.ts",
+      "svelte": "./src/direct/index.svelte.ts",
+      "default": "./src/direct/index.ts"
+    },
+    "./backend": {
+      "types": "./src/backend/index.ts",
+      "svelte": "./src/backend/index.svelte.ts",
+      "default": "./src/backend/index.ts"
+    }
+  },
+  "scripts": {
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.2.0",
+    "svelte": "^5.57.1",
+    "svelte-check": "^4.6.0",
+    "typescript": "^6.0.3",
+    "vitest": "^3.2.7",
+    "vite": "^8.3.0"
+  },
+  "keywords": [
+    "tapu",
+    "iam",
+    "oauth",
+    "oidc",
+    "svelte",
+    "sveltekit",
+    "authentication",
+    "pkce"
+  ],
+  "license": "MIT"
+}
