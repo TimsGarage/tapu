@@ -1,5 +1,5 @@
 {
-  "name": "@tapu/svelte-auth",
+  "name": "@timsgarage/svelte-auth",
   "version": "0.1.0",
   "description": "Svelte authentication library for Tapu IAM — direct (PKCE) or via a backend (opaque session)",
   "type": "module",

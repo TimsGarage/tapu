@@ -1,11 +1,11 @@
-# @tapu/svelte-auth
+# @timsgarage/svelte-auth
 
 Svelte authentication library for [Tapu IAM](https://github.com/timsgarage/tapu). Supports two integration patterns:
 
 | Mode | Import | When to use |
 |------|--------|-------------|
-| **Direct** (PKCE) | `@tapu/svelte-auth/direct` | SPA with no backend. Browser talks to Tapu directly. Tokens in `sessionStorage`. |
-| **Backend** (opaque session) | `@tapu/svelte-auth/backend` | You have a backend (e.g. Gin + [`sdk/go/gin`](../go/gin)). Tokens never reach the browser. |
+| **Direct** (PKCE) | `@timsgarage/svelte-auth/direct` | SPA with no backend. Browser talks to Tapu directly. Tokens in `sessionStorage`. |
+| **Backend** (opaque session) | `@timsgarage/svelte-auth/backend` | You have a backend (e.g. Gin + [`sdk/go/gin`](../go/gin)). Tokens never reach the browser. |
 
 ## Install
 
@@ -14,7 +14,7 @@ Published to **GitHub Packages** (not the public npm registry). See
 for `.npmrc` setup.
 
 ```bash
-npm install @tapu/svelte-auth
+npm install @timsgarage/svelte-auth
 ```
 
 Released via `git tag sdk-svelte-v*` which triggers the publish workflow.
@@ -27,7 +27,7 @@ Requires Svelte 5+.
 
 ```svelte
 <script lang="ts">
-  import { createDirectAuth } from '@tapu/svelte-auth/direct';
+  import { createDirectAuth } from '@timsgarage/svelte-auth/direct';
 
   const auth = createDirectAuth({
     issuerUrl: 'https://auth.example.com',
@@ -78,7 +78,7 @@ const userInfo = await auth.loadUserInfo(); // calls Tapu /oauth/userinfo
 ```svelte
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { createBackendAuth } from '@tapu/svelte-auth/backend';
+  import { createBackendAuth } from '@timsgarage/svelte-auth/backend';
 
   const auth = createBackendAuth({
     apiBaseUrl: 'http://localhost:3000', // your Gin/other backend
@@ -147,7 +147,7 @@ npm run dev          # starts on http://127.0.0.1:5173, proxies /api and /auth t
 
 ## API reference
 
-### `@tapu/svelte-auth/direct`
+### `@timsgarage/svelte-auth/direct`
 
 | Export | Description |
 |--------|-------------|
@@ -159,7 +159,7 @@ npm run dev          # starts on http://127.0.0.1:5173, proxies /api and /auth t
 
 **Methods:** `login(returnTo?)`, `completeLogin()`, `loadUserInfo()`, `getAccessToken()`, `logout()`
 
-### `@tapu/svelte-auth/backend`
+### `@timsgarage/svelte-auth/backend`
 
 | Export | Description |
 |--------|-------------|
@@ -201,7 +201,7 @@ Requires the `NPM_TOKEN` secret (a GitHub PAT with `read:packages` /
 ## Consuming from GitHub Packages
 
 GitHub Packages requires authentication even for public packages. Configure
-npm to use the GitHub registry for the `@tapu` scope.
+npm to use the GitHub registry for the `@timsgarage` scope.
 
 ### 1. Create a GitHub Personal Access Token
 
@@ -223,7 +223,7 @@ In your consuming project, create or edit `.npmrc`:
 
 ```ini
 //npm.pkg.github.com/:_authToken=ghp_YOUR_TOKEN_HERE
-@tapu:registry=https://npm.pkg.github.com
+@timsgarage:registry=https://npm.pkg.github.com
 ```
 
 Or via environment variable (CI-friendly):
@@ -235,13 +235,13 @@ export NODE_AUTH_TOKEN=ghp_YOUR_TOKEN_HERE
 with `.npmrc` containing only:
 
 ```ini
-@tapu:registry=https://npm.pkg.github.com
+@timsgarage:registry=https://npm.pkg.github.com
 ```
 
 Then:
 
 ```bash
-npm install @tapu/svelte-auth
+npm install @timsgarage/svelte-auth
 ```
 
 ### 3. CI (GitHub Actions)

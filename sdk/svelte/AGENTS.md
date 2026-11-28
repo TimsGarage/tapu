@@ -1,18 +1,18 @@
-# @tapu/svelte-auth — LLM Cheat Sheet
+# @timsgarage/svelte-auth — LLM Cheat Sheet
 
 Svelte 5 authentication library for Tapu. Two modes:
 
 | Import | Mode | Tokens |
 |--------|------|--------|
-| `@tapu/svelte-auth/direct` | Browser → Tapu PKCE | sessionStorage (XSS risk, needs CSP) |
-| `@tapu/svelte-auth/backend` | Browser → your backend → Tapu | HttpOnly cookie (safe) — recommended |
+| `@timsgarage/svelte-auth/direct` | Browser → Tapu PKCE | sessionStorage (XSS risk, needs CSP) |
+| `@timsgarage/svelte-auth/backend` | Browser → your backend → Tapu | HttpOnly cookie (safe) — recommended |
 
 Package lives at `sdk/svelte/` in the tapu repo.
 
 ## Direct mode
 
 ```ts
-import { createDirectAuth } from '@tapu/svelte-auth/direct';
+import { createDirectAuth } from '@timsgarage/svelte-auth/direct';
 const auth = createDirectAuth({
   issuerUrl: 'https://auth.example.com',
   clientId: 'my-spa-client',
@@ -27,7 +27,7 @@ const auth = createDirectAuth({
 ## Backend mode
 
 ```ts
-import { createBackendAuth } from '@tapu/svelte-auth/backend';
+import { createBackendAuth } from '@timsgarage/svelte-auth/backend';
 const auth = createBackendAuth({ apiBaseUrl: 'http://localhost:3000', authPrefix: '/auth', apiPrefix: '/api' });
 // onMount: await auth.init()
 // auth.login(returnTo?) · auth.logout() · auth.api<T>('/todos', {method:'POST', body})
@@ -51,7 +51,7 @@ const auth = createDirectAuth({ ..., devMode: true });
 - `app.html`: `%sveltekit.head%` + `%sveltekit.body%`
 - Deps: `svelte ^5.57.1`, `@sveltejs/kit ^3.0.0`, `vite ^8.3.0`, `typescript ^6.0.3`
 - SPA: `adapter-static` with `fallback: 'index.html'`, CSP `mode: 'hash'`
-- Link in examples: `"@tapu/svelte-auth": "file:../../sdk/svelte"` (from `examples/<name>/`), `"file:../../../sdk/svelte"` (from `examples/gin-backend/frontend/`)
+- Link in examples: `"@timsgarage/svelte-auth": "file:../../sdk/svelte"` (from `examples/<name>/`), `"file:../../../sdk/svelte"` (from `examples/gin-backend/frontend/`)
 
 ## Working examples
 

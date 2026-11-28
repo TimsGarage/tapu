@@ -8,7 +8,7 @@ JWKS: `{issuer}/.well-known/jwks.json`. Scopes: `openid profile`. No refresh tok
 | Library | Path | Import | Use |
 |---------|------|--------|-----|
 | Go/Gin middleware | `sdk/go/gin/` | `github.com/timsgarage/tapu/sdk/go/gin` | Verifies Tapu JWTs via JWKS |
-| Svelte/npm auth | `sdk/svelte/` | `@tapu/svelte-auth/direct` · `@tapu/svelte-auth/backend` | Svelte 5 auth (PKCE or backend) |
+| Svelte/npm auth | `sdk/svelte/` | `@timsgarage/svelte-auth/direct` · `@timsgarage/svelte-auth/backend` | Svelte 5 auth (PKCE or backend) |
 
 ## Pick a pattern
 
@@ -30,12 +30,12 @@ api := r.Group("/api"); api.Use(mw.AuthRequired())
 
 ```ts
 // Direct:
-import { createDirectAuth } from '@tapu/svelte-auth/direct';
+import { createDirectAuth } from '@timsgarage/svelte-auth/direct';
 const auth = createDirectAuth({ issuerUrl, clientId, audience, redirectUri });
 // auth.login(returnTo?) · auth.completeLogin() on /auth/callback · auth.logout() · auth.loadUserInfo()
 
 // Backend:
-import { createBackendAuth } from '@tapu/svelte-auth/backend';
+import { createBackendAuth } from '@timsgarage/svelte-auth/backend';
 const auth = createBackendAuth({ apiBaseUrl, authPrefix: '/auth', apiPrefix: '/api' });
 // auth.init() on mount · auth.login() · auth.logout() · auth.api('/todos', {method:'POST', body})
 ```
@@ -47,12 +47,12 @@ const auth = createBackendAuth({ apiBaseUrl, authPrefix: '/auth', apiPrefix: '/a
 - `app.html` needs `%sveltekit.head%` + `%sveltekit.body%`
 - Deps: `svelte ^5.57.1`, `@sveltejs/kit ^3.0.0`, `vite ^8.3.0`, `typescript ^6.0.3`
 - SPA: `adapter-static` with `fallback: 'index.html'`, CSP `mode: 'hash'`
-- Link the library in examples via `"@tapu/svelte-auth": "file:../sdk/svelte"` (or `file:../../sdk/svelte` from nested)
+- Link the library in examples via `"@timsgarage/svelte-auth": "file:../sdk/svelte"` (or `file:../../sdk/svelte` from nested)
 
 ## Working examples (all in `examples/`)
 
 - `examples/sveltekit-spa/` — direct PKCE (oidc-client-ts)
-- `examples/svelte-direct-spa/` — direct PKCE with `@tapu/svelte-auth`
+- `examples/svelte-direct-spa/` — direct PKCE with `@timsgarage/svelte-auth`
 - `examples/gin-backend/` — Gin backend (`sdk/go/gin`) + SvelteKit frontend
 
 ## Dev mode (skip local Tapu for development)

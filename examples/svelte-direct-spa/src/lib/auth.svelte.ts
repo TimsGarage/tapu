@@ -1,4 +1,4 @@
-import { createDirectAuth } from '@tapu/svelte-auth/direct';
+import { createDirectAuth } from '@timsgarage/svelte-auth/direct';
 import { config, devMode } from './config.ts';
 
 export const auth = createDirectAuth({

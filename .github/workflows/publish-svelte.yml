@@ -1,4 +1,4 @@
-name: Publish @tapu/svelte-auth to GitHub Packages
+name: Publish @timsgarage/svelte-auth to GitHub Packages
 
 on:
     push:

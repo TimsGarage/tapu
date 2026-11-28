@@ -139,7 +139,7 @@ Libraries:
 
 ```text
 sdk/go/gin       — Go/Gin middleware (verifies Tapu JWTs)
-sdk/svelte       — Svelte auth (@tapu/svelte-auth)
+sdk/svelte       — Svelte auth (@timsgarage/svelte-auth)
 ```
 
 Example:
@@ -161,7 +161,7 @@ Example:
 
 ```text
 examples/sveltekit-spa
-examples/svelte-direct-spa   (uses @tapu/svelte-auth)
+examples/svelte-direct-spa   (uses @timsgarage/svelte-auth)
 ```
 
 ## Development checks

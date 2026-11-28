@@ -1,4 +1,4 @@
-import { createBackendAuth } from '@tapu/svelte-auth/backend';
+import { createBackendAuth } from '@timsgarage/svelte-auth/backend';
 import { apiBaseUrl } from './config.ts';
 
 export const auth = createBackendAuth({
