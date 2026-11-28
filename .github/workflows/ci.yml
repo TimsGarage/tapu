@@ -110,6 +110,12 @@ jobs:
             - name: Build
               run: go build ./...
 
+            - name: Install govulncheck
+              run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+            - name: Scan Go dependencies
+              run: govulncheck ./...
+
     # ── Svelte library (sdk/svelte, npm package) ─────────────
     svelte-library:
         runs-on: ubuntu-latest

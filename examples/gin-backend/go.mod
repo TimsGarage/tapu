@@ -1,6 +1,6 @@
 module github.com/timsgarage/tapu/examples/gin-backend
 
-go 1.27.2
+go 1.27.4
 
 require (
 	github.com/gin-contrib/cors v1.7.6
