@@ -8,11 +8,15 @@ JWKS: `{issuer}/.well-known/jwks.json`. Scopes: `openid profile`. No refresh tok
 | Library | Path | Import | Use |
 |---------|------|--------|-----|
 | Go token verifier (framework-free) | `sdk/go/tapujwt/` | `github.com/timsgarage/tapu/sdk/go/tapujwt` | JWKS + EdDSA verification of Tapu JWTs, no gin |
+| Go OIDC client (framework-free) | `sdk/go/oidc/` | `github.com/timsgarage/tapu/sdk/go/oidc` | Auth-code+PKCE login handlers + cookie session for stdlib backends (wraps tapujwt) |
 | Go/Gin middleware | `sdk/go/gin/` | `github.com/timsgarage/tapu/sdk/go/gin` | Gin wrapper around `sdk/go/tapujwt` |
 | Svelte/npm auth | `sdk/svelte/` | `@timsgarage/svelte-auth/direct` · `@timsgarage/svelte-auth/backend` | Svelte 5 auth (PKCE or backend) |
 
-For non-gin Go backends (stdlib `net/http` etc.) use `sdk/go/tapujwt` directly:
-`tapujwt.NewVerifier(tapujwt.Config{IssuerURL, Audience})` → `verifier.Verify(ctx, token)`.
+For non-gin Go backends (stdlib `net/http` etc.):
+- API-only (SPA does the login): verify Bearer tokens with `sdk/go/tapujwt` —
+  `tapujwt.NewVerifier(tapujwt.Config{IssuerURL, Audience})` → `verifier.Verify(ctx, token)`
+- Cookie-session backend: mount `sdk/go/oidc` handlers (`LoginHandler`,
+  `CallbackHandler`, `LogoutHandler`) and verify via `client.Verify(ctx, oidc.TokenFromRequest(r, client.CookieName()))`
 
 ## Pick a pattern
 
