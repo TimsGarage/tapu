@@ -36,6 +36,7 @@ type Handler struct {
 	csrfCookieName    string
 	secureCookies     bool
 	uiOrigin          string
+	trustedProxies    []*net.IPNet
 }
 
 func NewHandler(
@@ -46,7 +47,16 @@ func NewHandler(
 	loginLimiter *ratelimit.Limiter,
 	secureCookies bool,
 	uiOrigin string,
+	trustedProxyCIDRs []string,
 ) (*Handler, error) {
+	proxies, err := parseTrustedProxies(trustedProxyCIDRs)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"parse trusted proxy CIDRs: %w",
+			err,
+		)
+	}
+
 	return &Handler{
 		logger:            logger,
 		authenticator:     authenticator,
@@ -60,7 +70,29 @@ func NewHandler(
 			uiOrigin,
 			"/",
 		),
+		trustedProxies: proxies,
 	}, nil
+}
+
+func parseTrustedProxies(
+	cidrs []string,
+) ([]*net.IPNet, error) {
+	proxies := make([]*net.IPNet, 0, len(cidrs))
+
+	for _, cidr := range cidrs {
+		_, network, err := net.ParseCIDR(cidr)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"invalid CIDR %q: %w",
+				cidr,
+				err,
+			)
+		}
+
+		proxies = append(proxies, network)
+	}
+
+	return proxies, nil
 }
 
 func (h *Handler) Login(
@@ -103,7 +135,7 @@ func (h *Handler) Login(
 		request.PostFormValue("username"),
 	)
 	password := request.PostFormValue("password")
-	sourceIP := requestSourceIP(request)
+	sourceIP := h.requestSourceIP(request)
 
 	usernameKey := "username:" + username
 	ipKey := "ip:" + sourceIP
@@ -368,7 +400,7 @@ func (h *Handler) recordRequestAudit(
 	metadata map[string]any,
 ) {
 	requestID := middleware.GetReqID(request.Context())
-	sourceIP := requestSourceIP(request)
+	sourceIP := h.requestSourceIP(request)
 
 	event.RequestID = &requestID
 	event.SourceIP = &sourceIP
@@ -436,13 +468,50 @@ func constantTimeTokenEqual(first string, second string) bool {
 	return subtle.ConstantTimeCompare(firstBytes, secondBytes) == 1
 }
 
-func requestSourceIP(request *http.Request) string {
-	host, _, err := net.SplitHostPort(request.RemoteAddr)
-	if err == nil {
-		return host
+func (h *Handler) requestSourceIP(
+	request *http.Request,
+) string {
+	remoteHost, _, err := net.SplitHostPort(
+		request.RemoteAddr,
+	)
+	if err != nil {
+		remoteHost = strings.TrimSpace(request.RemoteAddr)
 	}
 
-	return strings.TrimSpace(request.RemoteAddr)
+	// Only trust X-Forwarded-For when the immediate peer is a
+	// configured trusted proxy. This prevents clients from
+	// spoofing their IP via the header.
+	if len(h.trustedProxies) > 0 {
+		remoteIP := net.ParseIP(remoteHost)
+		if remoteIP != nil {
+			for _, network := range h.trustedProxies {
+				if network.Contains(remoteIP) {
+					forwarded := request.Header.Get(
+						"X-Forwarded-For",
+					)
+					if forwarded != "" {
+						// The leftmost entry is the
+						// original client; subsequent
+						// entries are appended by each
+						// proxy. Take the first one.
+						parts := strings.Split(
+							forwarded,
+							",",
+						)
+						clientIP := strings.TrimSpace(
+							parts[0],
+						)
+						if clientIP != "" {
+							return clientIP
+						}
+					}
+					break
+				}
+			}
+		}
+	}
+
+	return remoteHost
 }
 
 func validLoginReturnTo(value string) string {

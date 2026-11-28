@@ -28,6 +28,7 @@ type Config struct {
 	AccessTokenTTL        time.Duration
 	IDTokenTTL            time.Duration
 	UIOrigin              string
+	TrustedProxyCIDRs     []string
 }
 
 func Load() (Config, error) {
@@ -56,6 +57,9 @@ func Load() (Config, error) {
 		UIOrigin: strings.TrimRight(
 			strings.TrimSpace(os.Getenv("UI_ORIGIN")),
 			"/",
+		),
+		TrustedProxyCIDRs: parseCIDRList(
+			os.Getenv("TRUSTED_PROXY_CIDRS"),
 		),
 	}
 
@@ -210,6 +214,25 @@ func validateIssuerURL(
 	}
 
 	return nil
+}
+
+func parseCIDRList(value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			result = append(result, part)
+		}
+	}
+
+	return result
 }
 
 func getEnv(name string, fallback string) string {

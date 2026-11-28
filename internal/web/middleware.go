@@ -13,9 +13,15 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		writer http.ResponseWriter,
 		request *http.Request,
 	) {
+		// script-src is intentionally omitted here. SvelteKit's
+		// static shell ships a hash-based CSP in a <meta> tag for
+		// its inline bootstrap script; an HTTP-header script-src
+		// would intersect with it and block that script. The meta
+		// tag provides strict script-src for HTML pages. JSON API
+		// responses are protected by nosniff + Content-Type.
 		writer.Header().Set(
 			"Content-Security-Policy",
-			"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+			"default-src 'none'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 		)
 		writer.Header().Set("Referrer-Policy", "no-referrer")
 		writer.Header().Set("X-Content-Type-Options", "nosniff")

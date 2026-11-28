@@ -106,6 +106,7 @@ func run(logger *slog.Logger) error {
 		loginLimiter,
 		cfg.SecureCookies,
 		cfg.UIOrigin,
+		cfg.TrustedProxyCIDRs,
 	)
 	if err != nil {
 		return err
@@ -176,7 +177,6 @@ func run(logger *slog.Logger) error {
 
 	router.Handle("/_app/*", http.HandlerFunc(applicationUIHandler.Asset))
 	router.Get("/login", applicationUIHandler.Shell)
-	router.Post("/login", webHandler.Login)
 	router.Get("/api/web/login", webHandler.LoginBootstrap)
 	router.Post("/api/web/login", webHandler.Login)
 

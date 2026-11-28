@@ -2,7 +2,6 @@ package oauth
 
 import (
 	"crypto/ed25519"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -508,6 +507,36 @@ func (h *Handler) UserInfo(
 		return
 	}
 
+	// Validate that the token's audience corresponds to a known,
+	// enabled service. This prevents tokens issued for one service
+	// from being used against the UserInfo endpoint of another.
+	if len(claims.Audience) == 0 {
+		writeBearerError(
+			writer,
+			"invalid_token",
+			"Access token is missing an audience.",
+		)
+		return
+	}
+
+	audienceValid, err := h.repository.AudienceIsEnabledService(
+		request.Context(),
+		claims.Audience[0],
+	)
+	if err != nil {
+		h.internalError(writer, request, err)
+		return
+	}
+
+	if !audienceValid {
+		writeBearerError(
+			writer,
+			"invalid_token",
+			"Access token audience is not a valid service.",
+		)
+		return
+	}
+
 	userID, err := uuid.Parse(claims.Subject)
 	if err != nil {
 		writeBearerError(
@@ -576,19 +605,16 @@ func (h *Handler) authenticateTokenClient(
 	case admin.ClientTypeConfidential:
 		if !hasBasic ||
 			basicClientID != client.ClientID ||
-			len(basicSecret) > 1024 ||
-			len(client.SecretHash) != 32 {
+			len(basicSecret) > 1024 {
 			return nil, errors.New(
 				"invalid confidential client authentication",
 			)
 		}
 
-		providedHash := clientsecret.Hash(basicSecret)
-
-		if subtle.ConstantTimeCompare(
-			providedHash,
+		if !clientsecret.Compare(
 			client.SecretHash,
-		) != 1 {
+			basicSecret,
+		) {
 			return nil, errors.New(
 				"invalid confidential client secret",
 			)

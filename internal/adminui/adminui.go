@@ -63,18 +63,28 @@ func (h *Handler) Shell(
 	writer http.ResponseWriter,
 	_ *http.Request,
 ) {
-	// SvelteKit's static output contains its own hash-based CSP
-	// in a meta element. A generic script-src policy from the Go
-	// middleware would additionally block its bootstrap script.
-	writer.Header().Del(
+	// Merge the server's security CSP (set by SecurityHeaders
+	// middleware) with frame-ancestors. The SvelteKit static shell
+	// also contains its own hash-based CSP in a meta element for
+	// its inline bootstrap script, but the HTTP header is the
+	// authoritative policy — do not strip it.
+	existing := writer.Header().Get(
 		"Content-Security-Policy",
 	)
 
-	// frame-ancestors is not reliably enforced from a CSP meta
-	// element, so retain it as an HTTP response header.
+	if existing != "" &&
+		!strings.Contains(
+			existing,
+			"frame-ancestors",
+		) {
+		existing += "; frame-ancestors 'none'"
+	} else if existing == "" {
+		existing = "frame-ancestors 'none'"
+	}
+
 	writer.Header().Set(
 		"Content-Security-Policy",
-		"frame-ancestors 'none'",
+		existing,
 	)
 	writer.Header().Set(
 		"X-Frame-Options",

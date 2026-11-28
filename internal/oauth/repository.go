@@ -400,6 +400,25 @@ func (r *Repository) ConsumeAuthorizationCode(
 	return &consumed, nil
 }
 
+func (r *Repository) AudienceIsEnabledService(
+	ctx context.Context,
+	audience string,
+) (bool, error) {
+	var count int64
+
+	err := r.database.WithContext(ctx).
+		Model(&admin.Service{}).
+		Where("audience = ? AND enabled = TRUE", audience).
+		Count(&count).
+		Error
+
+	if err != nil {
+		return false, fmt.Errorf("check audience service: %w", err)
+	}
+
+	return count == 1, nil
+}
+
 func (r *Repository) FindActiveUserByID(
 	ctx context.Context,
 	userID uuid.UUID,
