@@ -1,0 +1,36 @@
+name: Release sdk/go/gin (Go module)
+
+# Go modules are resolved via git tags — no registry needed.
+# Tag with: git tag sdk-go-gin-v0.1.0 && git push origin sdk-go-gin-v0.1.0
+# Consumers then run: go get github.com/timsgarage/tapu/sdk/go/gin@v0.1.0
+
+on:
+    push:
+        tags:
+            - "sdk-go-gin-v*"
+
+permissions:
+    contents: read
+
+jobs:
+    verify:
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: sdk/go/gin
+        steps:
+            - name: Check out repository
+              uses: actions/checkout@v4
+
+            - name: Set up Go
+              uses: actions/setup-go@v5
+              with:
+                  go-version-file: sdk/go/gin/go.mod
+                  cache: true
+                  cache-dependency-path: sdk/go/gin/go.sum
+
+            - name: Vet + test + build
+              run: |
+                  go vet ./...
+                  go test -race ./...
+                  go build ./...

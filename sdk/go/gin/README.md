@@ -8,6 +8,9 @@ Gin middleware for verifying [Tapu](https://github.com/timsgarage/tapu) access t
 go get github.com/timsgarage/tapu/sdk/go/gin
 ```
 
+Go modules resolve via git tags — release with
+`git tag sdk-go-gin-v0.1.0 && git push origin sdk-go-gin-v0.1.0`.
+
 ## Quick start
 
 ```go

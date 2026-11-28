@@ -24,11 +24,28 @@
       "default": "./src/backend/index.ts"
     }
   },
+  "files": [
+    "src/**/*.ts",
+    "!src/**/*.test.ts"
+  ],
+  "sideEffects": false,
   "scripts": {
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "build": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run test && npx tsc --noEmit -p tsconfig.json"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/timsgarage/tapu.git",
+    "directory": "sdk/svelte"
+  },
+  "homepage": "https://github.com/timsgarage/tapu/tree/main/sdk/svelte",
+  "bugs": {
+    "url": "https://github.com/timsgarage/tapu/issues"
   },
   "peerDependencies": {
     "svelte": "^5.0.0"
