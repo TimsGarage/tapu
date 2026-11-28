@@ -30,8 +30,13 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
 # ── Admin UI build output ──────────────────────────────────
+# Placeholders are committed so go:embed works in fresh checkouts.
+# Real UI files are produced by: make web-build
+!internal/adminui/dist/
 internal/adminui/dist/*
-!internal/adminui/dist/placeholder.txt
+!internal/adminui/dist/index.html
+!internal/adminui/dist/_app/
+!internal/adminui/dist/_app/placeholder.txt
 
 # ── Web frontend ───────────────────────────────────────────
 web/frontend/.env

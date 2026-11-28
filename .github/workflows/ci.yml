@@ -211,4 +211,9 @@ jobs:
 
             - name: Build
               working-directory: examples/sveltekit-spa
+              env:
+                  PUBLIC_IAM_ISSUER_URL: http://127.0.0.1:8080
+                  PUBLIC_IAM_CLIENT_ID: ci-placeholder
+                  PUBLIC_IAM_AUDIENCE: ci-placeholder
+                  PUBLIC_APP_ORIGIN: http://127.0.0.1:5173
               run: npm run build
