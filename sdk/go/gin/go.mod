@@ -6,7 +6,7 @@ require (
 	github.com/gin-gonic/gin v1.11.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
-	github.com/timsgarage/tapu/sdk/go/tapujwt v0.0.0
+	github.com/timsgarage/tapu/sdk/go/tapujwt v1.0.0
 )
 
 require (
@@ -38,5 +38,3 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 	google.golang.org/protobuf v1.36.10 // indirect
 )
-
-replace github.com/timsgarage/tapu/sdk/go/tapujwt => ../tapujwt
