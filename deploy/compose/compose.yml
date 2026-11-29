@@ -67,7 +67,7 @@ services:
                 - CMD
                 - wget
                 - --quiet
-                - --spider
+                - --output-document=/dev/null
                 - http://127.0.0.1:8080/health/ready
             interval: 10s
             timeout: 3s
