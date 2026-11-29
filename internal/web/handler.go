@@ -149,14 +149,10 @@ func (h *Handler) Login(
 			},
 		)
 
-		http.Redirect(
+		writeJSON(
 			writer,
-			request,
-			loginFailureURL(
-				"invalid_credentials",
-				returnTo,
-			),
-			http.StatusSeeOther,
+			http.StatusTooManyRequests,
+			map[string]string{"error": "rate_limited"},
 		)
 		return
 	}
@@ -176,14 +172,10 @@ func (h *Handler) Login(
 			},
 		)
 
-		http.Redirect(
+		writeJSON(
 			writer,
-			request,
-			loginFailureURL(
-				"invalid_credentials",
-				returnTo,
-			),
-			http.StatusSeeOther,
+			http.StatusUnauthorized,
+			map[string]string{"error": "invalid_credentials"},
 		)
 		return
 	}
@@ -222,11 +214,13 @@ func (h *Handler) Login(
 		destination = returnTo
 	}
 
-	http.Redirect(
+	// Return JSON instead of a 303: some browsers (Brave, Chrome mobile)
+	// fail to follow the 303 → 302 redirect chain, so the login page
+	// navigates via window.location.replace() itself.
+	writeJSON(
 		writer,
-		request,
-		destination,
-		http.StatusSeeOther,
+		http.StatusOK,
+		map[string]string{"redirectTo": destination},
 	)
 }
 
@@ -660,20 +654,6 @@ func (h *Handler) AccountBootstrap(
 			"csrfToken": csrfCookie.Value,
 		},
 	)
-}
-
-func loginFailureURL(
-	errorCode string,
-	returnTo string,
-) string {
-	values := url.Values{}
-	values.Set("error", errorCode)
-
-	if returnTo != "" {
-		values.Set("return_to", returnTo)
-	}
-
-	return "/login?" + values.Encode()
 }
 
 func (h *Handler) redirectToLogin(

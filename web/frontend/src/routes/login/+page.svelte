@@ -49,6 +49,44 @@
 			loading = false;
 		}
 	}
+
+	let submitting = $state(false);
+
+	async function submitLogin(event) {
+		if (submitting) return;
+		submitting = true;
+		loadError = '';
+		try {
+			const form = event.currentTarget;
+			const response = await fetch(form.action, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+				body: new URLSearchParams(new FormData(form)),
+				credentials: 'same-origin'
+			});
+
+			if (response.ok) {
+				const body = await response.json();
+				// JS redirect: some browsers fail to follow the 303→302 chain.
+				window.location.replace(body.redirectTo || '/account');
+				return;
+			}
+
+			const body = await response.json().catch(() => ({}));
+			if (response.status === 429) {
+				loadError = 'Too many login attempts. Please try again later.';
+			} else {
+				loadError = 'Invalid username or password.';
+			}
+			void body;
+			// Refresh the CSRF token for the next attempt.
+			await prepareLogin();
+		} catch {
+			loadError = 'Sign-in request failed. Please try again.';
+		} finally {
+			submitting = false;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -91,7 +129,7 @@
 							description="Establishing a secure authentication session…"
 						/>
 					{:else}
-						<form class="form-stack" method="post" action="/api/web/login">
+						<form class="form-stack" method="post" action="/api/web/login" onsubmit={submitLogin}>
 							<input type="hidden" name="csrf_token" value={csrfToken} />
 
 							{#if returnTo}
