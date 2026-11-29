@@ -6,7 +6,7 @@ require (
 	github.com/gin-contrib/cors v1.7.6
 	github.com/gin-gonic/gin v1.11.0
 	github.com/google/uuid v1.6.0
-	github.com/timsgarage/tapu/sdk/go/gin v0.1.0
+	github.com/timsgarage/tapu/sdk/go/gin v1.0.0
 )
 
 require (
@@ -30,7 +30,6 @@ require (
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.59.1 // indirect
-	github.com/timsgarage/tapu/sdk/go/tapujwt v0.0.0 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.0 // indirect
 	golang.org/x/arch v0.20.0 // indirect
@@ -40,7 +39,3 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 	google.golang.org/protobuf v1.36.10 // indirect
 )
-
-replace github.com/timsgarage/tapu/sdk/go/gin => ../../sdk/go/gin
-
-replace github.com/timsgarage/tapu/sdk/go/tapujwt => ../../sdk/go/tapujwt

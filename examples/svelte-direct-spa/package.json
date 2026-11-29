@@ -25,6 +25,6 @@
     "#lib/*": "./src/lib/*"
   },
   "dependencies": {
-    "@timsgarage/svelte-auth": "file:../../sdk/svelte"
+    "@timsgarage/svelte-auth": "^0.1.0"
   }
 }
