@@ -1,18 +1,18 @@
 name: Release sdk/go/oidc (Go module)
 
 # Go modules are resolved via git tags — no registry needed.
-# Release with: git tag sdk-go-oidc-v0.1.0 && git push origin sdk-go-oidc-v0.1.0
+# Release with: git tag sdk/go/oidc/v0.1.0 && git push origin sdk/go/oidc/v0.1.0
 # Or use workflow_dispatch with a tag input (created if missing).
 # Consumers then run: go get github.com/timsgarage/tapu/sdk/go/oidc@v0.1.0
 
 on:
     push:
         tags:
-            - "sdk-go-oidc-v*"
+            - "sdk/go/oidc/v*"
     workflow_dispatch:
         inputs:
             tag:
-                description: "Release tag (e.g. sdk-go-oidc-v0.1.0). Created and pushed if it does not exist yet."
+                description: "Release tag (e.g. sdk/go/oidc/v0.1.0). Created and pushed if it does not exist yet."
                 required: true
 
 permissions:
