@@ -337,7 +337,7 @@ export class TapuDirectAuth {
       )
     ) as {
       iss: string;
-      aud: string;
+      aud: string | string[];
       sub: string;
       exp: number;
       nonce?: string;
@@ -347,7 +347,10 @@ export class TapuDirectAuth {
     if (payload.iss !== this.issuer) {
       throw new TapuAuthError('iss_mismatch', 'ID token issuer does not match');
     }
-    if (payload.aud !== this.clientId) {
+    // OIDC Core: aud is an array of strings; the client ID must be in it.
+    // Some issuers serialize a single audience as a plain string.
+    const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (!audiences.includes(this.clientId)) {
       throw new TapuAuthError('aud_mismatch', 'ID token audience does not match client ID');
     }
     if (payload.exp * 1000 <= Date.now()) {
