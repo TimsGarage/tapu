@@ -4,7 +4,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-docker-compose \
+docker compose \
   -p personal-iam-e2e \
   --env-file e2e/.env \
   -f deploy/compose/compose.yml \
@@ -12,7 +12,7 @@ docker-compose \
   up --build -d
 
 trap '
-  docker-compose \
+  docker compose \
     -p personal-iam-e2e \
     --env-file e2e/.env \
     -f deploy/compose/compose.yml \
