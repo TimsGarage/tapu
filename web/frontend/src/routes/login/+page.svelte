@@ -53,6 +53,7 @@
 	let submitting = $state(false);
 
 	async function submitLogin(event) {
+		event.preventDefault();
 		if (submitting) return;
 		submitting = true;
 		loadError = '';
