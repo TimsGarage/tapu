@@ -1,11 +1,16 @@
 package adminui
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+var inlineScript = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
 
 func TestShellCSPAllowsAppScripts(t *testing.T) {
 	handler, err := NewHandler()
@@ -38,6 +43,35 @@ func TestShellCSPAllowsAppScripts(t *testing.T) {
 	}
 	if !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Errorf("shell CSP must include frame-ancestors 'none': %q", csp)
+	}
+}
+
+// TestShellCSPHashCoversInlineScript pins the reported bug: the CSP
+// header must allow the exact inline bootstrap script in the served
+// shell, otherwise the browser blocks it and /admin renders blank.
+func TestShellCSPHashCoversInlineScript(t *testing.T) {
+	handler, err := NewHandler()
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	recorder := httptest.NewRecorder()
+	recorder.Header().Set(
+		"Content-Security-Policy",
+		"default-src 'none'",
+	)
+	handler.Shell(recorder, httptest.NewRequest(http.MethodGet, "/admin", nil))
+
+	m := inlineScript.FindSubmatch(recorder.Body.Bytes())
+	if m == nil {
+		t.Fatal("served shell has no inline script")
+	}
+	sum := sha256.Sum256(m[1])
+	hash := "sha256-" + base64.RawStdEncoding.EncodeToString(sum[:])
+
+	csp := recorder.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, hash) {
+		t.Errorf("CSP header %q does not allow inline script hash %q", csp, hash)
 	}
 }
 
