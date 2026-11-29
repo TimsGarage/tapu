@@ -122,7 +122,7 @@ func run(logger *slog.Logger) error {
 		auditRepository,
 	)
 
-	applicationUIHandler, err := adminui.NewHandler()
+	applicationUIHandler, err := adminui.NewHandler(cfg.IssuerURL)
 	if err != nil {
 		return err
 	}

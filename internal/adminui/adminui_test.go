@@ -13,7 +13,7 @@ import (
 var inlineScript = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
 
 func TestShellCSPAllowsAppScripts(t *testing.T) {
-	handler, err := NewHandler()
+	handler, err := NewHandler("https://auth.example.com")
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestShellCSPAllowsAppScripts(t *testing.T) {
 // header must allow the exact inline bootstrap script in the served
 // shell, otherwise the browser blocks it and /admin renders blank.
 func TestShellCSPHashCoversInlineScript(t *testing.T) {
-	handler, err := NewHandler()
+	handler, err := NewHandler("https://auth.example.com")
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
@@ -76,7 +76,8 @@ func TestShellCSPHashCoversInlineScript(t *testing.T) {
 }
 
 func TestShellCSPMatchesEmbeddedMetaCSP(t *testing.T) {
-	handler, err := NewHandler()
+	// Empty issuer: no form-action addition, csp must equal the meta CSP.
+	handler, err := NewHandler("")
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
@@ -91,5 +92,21 @@ func TestShellCSPMatchesEmbeddedMetaCSP(t *testing.T) {
 	}
 	if handler.csp != string(m[1]) {
 		t.Errorf("handler csp %q does not match embedded meta csp %q", handler.csp, m[1])
+	}
+}
+
+func TestShellCSPFormActionAllowsIssuerOrigin(t *testing.T) {
+	handler, err := NewHandler("https://auth.timsalokat.dev")
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	recorder := httptest.NewRecorder()
+	recorder.Header().Set("Content-Security-Policy", "default-src 'none'")
+	handler.Shell(recorder, httptest.NewRequest(http.MethodGet, "/login", nil))
+
+	csp := recorder.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "form-action 'self' https://auth.timsalokat.dev") {
+		t.Errorf("shell CSP must allow posting the login form to the issuer origin: %q", csp)
 	}
 }

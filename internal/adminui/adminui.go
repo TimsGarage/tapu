@@ -4,6 +4,7 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -24,7 +25,10 @@ type Handler struct {
 	assets http.Handler
 }
 
-func NewHandler() (*Handler, error) {
+// NewHandler takes the public issuer URL. When the UI is reached through a
+// reverse proxy under a different origin, the login form's CSP must still
+// allow posting to the issuer origin, so it is added to form-action.
+func NewHandler(issuerURL string) (*Handler, error) {
 	shell, err := distribution.ReadFile(
 		"dist/index.html",
 	)
@@ -43,6 +47,16 @@ func NewHandler() (*Handler, error) {
 		if m := metaCSPContent.FindSubmatch(tag); m != nil {
 			csp = string(m[1])
 		}
+	}
+
+	// Allow the login form to post to the issuer origin as well, so the
+	// UI works when fronted by a reverse proxy on a different host.
+	if origin := originOf(issuerURL); origin != "" {
+		csp = strings.ReplaceAll(
+			csp,
+			"form-action 'self'",
+			"form-action 'self' "+origin,
+		)
 	}
 
 	distFS, err := fs.Sub(
@@ -65,6 +79,14 @@ func NewHandler() (*Handler, error) {
 			),
 		),
 	}, nil
+}
+
+func originOf(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
 }
 
 func mustSubFS(
