@@ -33,5 +33,5 @@ verify Bearer tokens with `sdk/go/tapujwt`.
 
 ## Releases
 
-Tagged as `sdk-go-oidc-v*` (see `publish-oidc.yml`); consumers run
+Tagged as `sdk/go/oidc/v*` (see `publish-oidc.yml`); consumers run
 `go get github.com/timsgarage/tapu/sdk/go/oidc@vX.Y.Z`.

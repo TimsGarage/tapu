@@ -26,7 +26,7 @@ The JWKS is cached (default 5 min TTL) and refreshed on unknown `kid`.
 
 ## Releases
 
-Tagged as `sdk-go-tapujwt-v*` (see `publish-jose.yml`); consumers run
+Tagged as `sdk/go/tapujwt/v*` (see `publish-jose.yml`); consumers run
 `go get github.com/timsgarage/tapu/sdk/go/tapujwt@vX.Y.Z`.
 
 Dev-mode bypass is intentionally NOT part of this module — each consumer
