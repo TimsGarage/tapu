@@ -49,6 +49,12 @@ func NewHandler(issuerURL string) (*Handler, error) {
 		}
 	}
 
+	// The header below is authoritative (it mirrors this meta policy and
+	// adds the issuer origin to form-action). Strip the meta tag from the
+	// served HTML so the two policies cannot intersect and the stale
+	// build-time form-action 'self' cannot block proxied logins.
+	shell = metaCSPTag.ReplaceAll(shell, nil)
+
 	// Allow the login form to post to the issuer origin as well, so the
 	// UI works when fronted by a reverse proxy on a different host.
 	if origin := originOf(issuerURL); origin != "" {

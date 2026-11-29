@@ -82,7 +82,7 @@ func TestShellCSPMatchesEmbeddedMetaCSP(t *testing.T) {
 		t.Fatalf("NewHandler: %v", err)
 	}
 
-	tag := metaCSPTag.Find(handler.shell)
+	tag := metaCSPTag.Find(distributionReadFile(t, "dist/index.html"))
 	if tag == nil {
 		t.Fatal("embedded shell has no meta CSP tag")
 	}
@@ -108,5 +108,26 @@ func TestShellCSPFormActionAllowsIssuerOrigin(t *testing.T) {
 	csp := recorder.Header().Get("Content-Security-Policy")
 	if !strings.Contains(csp, "form-action 'self' https://auth.timsalokat.dev") {
 		t.Errorf("shell CSP must allow posting the login form to the issuer origin: %q", csp)
+	}
+}
+
+func distributionReadFile(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := distribution.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestShellStripsMetaCSP(t *testing.T) {
+	handler, err := NewHandler("https://auth.example.com")
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+	recorder := httptest.NewRecorder()
+	handler.Shell(recorder, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if metaCSPTag.Find(recorder.Body.Bytes()) != nil {
+		t.Error("served shell must not contain a meta CSP tag (HTTP header is authoritative)")
 	}
 }
