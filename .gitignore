@@ -36,6 +36,7 @@ vite.config.ts.timestamp-*
 internal/adminui/dist/*
 !internal/adminui/dist/index.html
 !internal/adminui/dist/_app/
+internal/adminui/dist/_app/*
 !internal/adminui/dist/_app/placeholder.txt
 
 # ── Web frontend ───────────────────────────────────────────
