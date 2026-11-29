@@ -28,3 +28,10 @@ func TestNormalizeScopeRejectsUnknownScope(t *testing.T) {
 		t.Fatal("expected unknown scope to be rejected")
 	}
 }
+
+func TestNormalizeScopePlusSeparator(t *testing.T) {
+	got, ok := oauth.NormalizeScope("openid+profile")
+	if !ok || got != "openid profile" {
+		t.Fatalf("expected 'openid profile', got %q ok=%v", got, ok)
+	}
+}

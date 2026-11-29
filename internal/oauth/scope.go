@@ -11,7 +11,10 @@ const (
 )
 
 func NormalizeScope(value string) (string, bool) {
-	requested := strings.Fields(value)
+	// Some proxies/browsers re-encode the form-style space ("+") in the
+	// query as %2B, which decodes to a literal '+'. Treat it as a
+	// separator so "openid+profile" is accepted.
+	requested := strings.Fields(strings.ReplaceAll(value, "+", " "))
 	accepted := make(map[string]struct{})
 
 	for _, scope := range requested {
