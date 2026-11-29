@@ -64,11 +64,13 @@ export class DirectAuthState {
     this.loading = false;
   }
 
-  /** Redirect to Tapu to start the login flow. */
+  /** Redirect to Tapu to start the login flow (in dev mode: create the fake session). */
   async login(returnTo?: string): Promise<void> {
     this.error = '';
     try {
       await this.client.login(returnTo);
+      // In dev mode no redirect happens — refresh reactive state from storage.
+      this.restore();
     } catch (e) {
       this.error = e instanceof Error ? e.message : 'Login failed';
     }
