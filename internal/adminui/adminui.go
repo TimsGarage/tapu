@@ -4,14 +4,23 @@ import (
 	"embed"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
 //go:embed dist/*
 var distribution embed.FS
 
+var metaCSPTag = regexp.MustCompile(
+	`<meta[^>]*http-equiv="content-security-policy"[^>]*>`,
+)
+var metaCSPContent = regexp.MustCompile(
+	`content="([^"]*)"`,
+)
+
 type Handler struct {
 	shell  []byte
+	csp    string
 	assets http.Handler
 }
 
@@ -21,6 +30,19 @@ func NewHandler() (*Handler, error) {
 	)
 	if err != nil {
 		return nil, err
+	}
+
+	// The SvelteKit static shell carries a build-specific CSP in a
+	// meta tag (script-src includes the hash of its inline bootstrap
+	// script). HTTP-header and meta CSPs intersect, so the header
+	// must mirror the meta policy — otherwise the server's strict
+	// default-src 'none' blocks the app's scripts. Reading it from
+	// the embedded shell keeps the hash correct across rebuilds.
+	csp := ""
+	if tag := metaCSPTag.Find(shell); tag != nil {
+		if m := metaCSPContent.FindSubmatch(tag); m != nil {
+			csp = string(m[1])
+		}
 	}
 
 	distFS, err := fs.Sub(
@@ -33,6 +55,7 @@ func NewHandler() (*Handler, error) {
 
 	return &Handler{
 		shell: shell,
+		csp:   csp,
 		assets: http.StripPrefix(
 			"/_app/",
 			http.FileServer(
@@ -63,28 +86,22 @@ func (h *Handler) Shell(
 	writer http.ResponseWriter,
 	_ *http.Request,
 ) {
-	// Merge the server's security CSP (set by SecurityHeaders
-	// middleware) with frame-ancestors. The SvelteKit static shell
-	// also contains its own hash-based CSP in a meta element for
-	// its inline bootstrap script, but the HTTP header is the
-	// authoritative policy — do not strip it.
-	existing := writer.Header().Get(
-		"Content-Security-Policy",
-	)
-
-	if existing != "" &&
-		!strings.Contains(
-			existing,
-			"frame-ancestors",
-		) {
-		existing += "; frame-ancestors 'none'"
-	} else if existing == "" {
-		existing = "frame-ancestors 'none'"
+	// Replace the strict server-wide CSP (default-src 'none', set by
+	// SecurityHeaders middleware) with the SvelteKit shell's own
+	// build-specific policy, which allows the app's scripts
+	// ('self' + the inline bootstrap hash). Multiple CSPs intersect,
+	// so keeping the strict header would block every script. Fall
+	// back to frame-ancestors only if the shell has no meta CSP.
+	csp := h.csp
+	if csp == "" {
+		csp = "frame-ancestors 'none'"
+	} else if !strings.Contains(csp, "frame-ancestors") {
+		csp += "; frame-ancestors 'none'"
 	}
 
 	writer.Header().Set(
 		"Content-Security-Policy",
-		existing,
+		csp,
 	)
 	writer.Header().Set(
 		"X-Frame-Options",
