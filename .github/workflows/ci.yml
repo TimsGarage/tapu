@@ -250,6 +250,8 @@ jobs:
             - name: Install frontend dependencies
               working-directory: examples/gin-backend/frontend
               run: npm ci
+              env:
+                  NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
             - name: Build frontend
               working-directory: examples/gin-backend/frontend
@@ -272,6 +274,8 @@ jobs:
             - name: Install dependencies
               working-directory: examples/svelte-direct-spa
               run: npm ci
+              env:
+                  NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
             - name: Build
               working-directory: examples/svelte-direct-spa

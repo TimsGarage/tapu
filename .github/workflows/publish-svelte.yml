@@ -73,6 +73,17 @@ jobs:
             - name: Type-check
               run: npx tsc --noEmit -p tsconfig.json
 
+            - name: Set package version from release tag
+              env:
+                  TAG: ${{ needs.ensure-tag.outputs.tag }}
+              run: |
+                  version="${TAG#sdk-svelte-v}"
+                  if [ -z "$version" ] || [ "$version" = "$TAG" ]; then
+                      echo "Tag $TAG does not match sdk-svelte-v<version>" >&2
+                      exit 1
+                  fi
+                  npm version "$version" --no-git-tag-version
+
             - name: Publish to GitHub Packages
               run: npm publish
               env:
