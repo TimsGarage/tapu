@@ -55,7 +55,7 @@ const auth = createBackendAuth({ apiBaseUrl, authPrefix: '/auth', apiPrefix: '/a
 - `app.html` needs `%sveltekit.head%` + `%sveltekit.body%`
 - Deps: `svelte ^5.57.1`, `@sveltejs/kit ^3.0.0`, `vite ^8.3.0`, `typescript ^6.0.3`
 - SPA: `adapter-static` with `fallback: 'index.html'`, CSP `mode: 'hash'`
-- Link the library in examples via `"@timsgarage/svelte-auth": "file:../sdk/svelte"` (or `file:../../sdk/svelte` from nested)
+- Examples use the published package `"@timsgarage/svelte-auth": "^0.1.0"` from GitHub Packages (`.npmrc`: `@timsgarage:registry=https://npm.pkg.github.com` + PAT with read:packages in `~/.npmrc`)
 
 ## Working examples (all in `examples/`)
 
