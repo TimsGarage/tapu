@@ -311,3 +311,45 @@ func TestLogoutWithoutRefreshCookieSkipsRevoke(t *testing.T) {
 		t.Fatal("no revoke call expected without a refresh cookie")
 	}
 }
+
+func TestSessionTokenRefreshesWhenAccessCookieMissing(t *testing.T) {
+	// Regression guard for the production disconnect bug: browsers delete the
+	// access cookie when its Expires (== token TTL) passes, so after expiry
+	// requests carry ONLY the refresh cookie. SessionToken used to return ""
+	// immediately in that case and never attempt the refresh — every session
+	// died at the first token expiry. This test fails on that code.
+	issuer, _, stats := fakeTapu(t)
+	c := newTestClient(t, issuer)
+
+	_, refresh := loginCallback(t, c)
+	if refresh == nil {
+		t.Fatal("refresh cookie not set")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+	req.AddCookie(refresh) // no access cookie at all
+	w := httptest.NewRecorder()
+
+	token, err := c.SessionToken(w, req)
+	if err != nil {
+		t.Fatalf("SessionToken: %v", err)
+	}
+	if token == "" {
+		t.Fatal("expected a refreshed token when only the refresh cookie is present")
+	}
+	if stats.RefreshCalls() != 1 {
+		t.Fatalf("expected 1 refresh call, got %d", stats.RefreshCalls())
+	}
+	if _, err := c.Verify(req.Context(), token); err != nil {
+		t.Fatalf("refreshed token must verify: %v", err)
+	}
+	var newAccess *http.Cookie
+	for _, ck := range w.Result().Cookies() {
+		if ck.Name == c.CookieName() {
+			newAccess = ck
+		}
+	}
+	if newAccess == nil || newAccess.Value != token {
+		t.Fatal("new access cookie not written to the response")
+	}
+}

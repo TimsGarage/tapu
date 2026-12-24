@@ -388,14 +388,16 @@ func (c *Client) SessionToken(
 	}
 
 	cookie, err := r.Cookie(c.cfg.CookieName)
-	if err != nil || cookie.Value == "" {
-		return "", nil
+	if err == nil && cookie.Value != "" {
+		if _, err := c.Verify(r.Context(), cookie.Value); err == nil {
+			return cookie.Value, nil
+		}
 	}
-
-	if _, err := c.Verify(r.Context(), cookie.Value); err == nil {
-		return cookie.Value, nil
-	}
-
+	// No usable access cookie — either missing (browsers delete it when its
+	// Expires passes, which matches the token TTL) or expired/invalid. Fall
+	// through to the refresh cookie either way: returning early here used to
+	// kill every session at the first token expiry, because the refresh was
+	// never attempted once the browser had deleted the access cookie.
 	refreshCookie, err := r.Cookie(c.refreshCookieName())
 	if err != nil || refreshCookie.Value == "" {
 		return "", nil
