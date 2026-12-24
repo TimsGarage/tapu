@@ -11,3 +11,5 @@ README.md
 docs
 web/frontend/node_modules
 internal/adminui/dist
+e2e
+test-results
