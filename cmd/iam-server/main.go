@@ -114,20 +114,21 @@ func run(logger *slog.Logger) error {
 
 	healthHandler := health.NewHandler(db.SQL)
 
+	oauthRepository := oauth.NewRepository(db.GORM)
+
 	adminHandler := admin.NewHandler(
 		logger,
 		db.GORM,
 		passwords,
 		sessionManager,
 		auditRepository,
+		oauthRepository,
 	)
 
 	applicationUIHandler, err := adminui.NewHandler(cfg.IssuerURL)
 	if err != nil {
 		return err
 	}
-
-	oauthRepository := oauth.NewRepository(db.GORM)
 
 	tokenSigner := token.NewSigner(
 		cfg.IssuerURL,
@@ -145,6 +146,8 @@ func run(logger *slog.Logger) error {
 		publicKey,
 		cfg.IssuerURL,
 		cfg.AuthorizationCodeTTL,
+		cfg.RefreshTokenTTL,
+		cfg.RefreshTokenAbsoluteTTL,
 	)
 
 	publicOIDCHandler := oidc.NewPublicHandler(
@@ -190,6 +193,7 @@ func run(logger *slog.Logger) error {
 			writer.WriteHeader(http.StatusNoContent)
 		})
 		oauthRoutes.Post("/token", oauthHandler.Token)
+		oauthRoutes.Post("/revoke", oauthHandler.Revoke)
 
 		oauthRoutes.Options("/userinfo", func(
 			writer http.ResponseWriter,

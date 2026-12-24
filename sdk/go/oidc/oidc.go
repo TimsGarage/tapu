@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/timsgarage/tapu/sdk/go/tapujwt"
@@ -60,6 +61,11 @@ type Config struct {
 	// access token. Defaults to "tapu_auth".
 	CookieName string
 
+	// SecureCookies forces the Secure attribute on all cookies, for
+	// deployments behind a TLS-terminating proxy where r.TLS is always nil.
+	// Leave false to derive Secure from r.TLS.
+	SecureCookies bool
+
 	// Scope defaults to "openid profile".
 	Scope string
 
@@ -78,7 +84,26 @@ type Client struct {
 	cfg        Config
 	verifier   *tapujwt.Verifier
 	httpClient *http.Client
+
+	// refreshMu guards refreshCache. The cache bridges concurrent requests
+	// that still carry the same (already rotated) refresh token: the first
+	// refresh wins server-side rotation, the rest reuse the cached result.
+	refreshMu    sync.Mutex
+	refreshCache map[string]cachedSession
 }
+
+// cachedSession is a freshly refreshed token pair, kept briefly so
+// concurrent requests holding the previous refresh token converge on the
+// same new pair instead of failing rotation.
+type cachedSession struct {
+	tokens   tokenResponse
+	storedAt time.Time
+}
+
+// refreshCacheTTL bounds how long a rotated refresh token maps to its
+// replacement. Long enough for in-flight request bursts, short enough that
+// a stolen old token gains nothing.
+const refreshCacheTTL = 2 * time.Minute
 
 // NewClient creates the client and the token verifier.
 func NewClient(cfg Config) (*Client, error) {
@@ -117,11 +142,21 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, err
 	}
 
-	return &Client{cfg: cfg, verifier: verifier, httpClient: httpClient}, nil
+	return &Client{
+		cfg:          cfg,
+		verifier:     verifier,
+		httpClient:   httpClient,
+		refreshCache: make(map[string]cachedSession),
+	}, nil
 }
 
 // CookieName returns the session cookie name.
 func (c *Client) CookieName() string { return c.cfg.CookieName }
+
+// secureCookie reports whether cookies must carry the Secure attribute.
+func (c *Client) secureCookie(r *http.Request) bool {
+	return c.cfg.SecureCookies || r.TLS != nil
+}
 
 // Verify validates a raw access token and returns its claims.
 func (c *Client) Verify(ctx context.Context, rawToken string) (*tapujwt.Claims, error) {
@@ -167,7 +202,7 @@ func (c *Client) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		Value:    state + "|" + verifier + "|" + redirect,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   c.secureCookie(r),
 		Expires:  time.Now().Add(10 * time.Minute),
 		SameSite: http.SameSiteLaxMode,
 	})
@@ -186,11 +221,19 @@ func (c *Client) LoginHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 type tokenResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type"`
-	ExpiresIn   int64  `json:"expires_in"`
-	IDToken     string `json:"id_token"`
-	Scope       string `json:"scope"`
+	AccessToken      string `json:"access_token"`
+	TokenType        string `json:"token_type"`
+	ExpiresIn        int64  `json:"expires_in"`
+	IDToken          string `json:"id_token"`
+	Scope            string `json:"scope"`
+	RefreshToken     string `json:"refresh_token"`
+	RefreshExpiresIn int64  `json:"refresh_expires_in"`
+}
+
+// refreshCookieName derives the HttpOnly cookie that stores the refresh
+// token next to the access-token session cookie.
+func (c *Client) refreshCookieName() string {
+	return c.cfg.CookieName + "_refresh"
 }
 
 // CallbackHandler handles the redirect back from Tapu, exchanges the code
@@ -272,20 +315,7 @@ func (c *Client) CallbackHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expires := time.Now().Add(24 * time.Hour)
-	if tokens.ExpiresIn > 0 {
-		expires = time.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second)
-	}
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     c.cfg.CookieName,
-		Value:    tokens.AccessToken,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   r.TLS != nil,
-		Expires:  expires,
-		SameSite: http.SameSiteLaxMode,
-	})
+	c.setSessionCookies(w, r, tokens)
 	http.SetCookie(w, &http.Cookie{
 		Name:     stateCookieName,
 		Value:    "",
@@ -298,14 +328,249 @@ func (c *Client) CallbackHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, SanitizeRedirect(redirect), http.StatusFound)
 }
 
-// LogoutHandler clears the session cookie. Mount as POST.
+// setSessionCookies writes the access-token cookie and, when present, the
+// refresh-token cookie for a token endpoint response.
+func (c *Client) setSessionCookies(
+	w http.ResponseWriter,
+	r *http.Request,
+	tokens tokenResponse,
+) {
+	expires := time.Now().Add(24 * time.Hour)
+	if tokens.ExpiresIn > 0 {
+		expires = time.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second)
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     c.cfg.CookieName,
+		Value:    tokens.AccessToken,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   c.secureCookie(r),
+		Expires:  expires,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	if tokens.RefreshToken != "" {
+		refresh := &http.Cookie{
+			Name:     c.refreshCookieName(),
+			Value:    tokens.RefreshToken,
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   c.secureCookie(r),
+			SameSite: http.SameSiteLaxMode,
+		}
+		if tokens.RefreshExpiresIn > 0 {
+			refresh.Expires = time.Now().Add(
+				time.Duration(tokens.RefreshExpiresIn) * time.Second,
+			)
+		}
+		http.SetCookie(w, refresh)
+	}
+}
+
+// SessionToken returns a usable access token for the request, transparently
+// refreshing it through the refresh-token cookie when the access token has
+// expired. Refreshed cookies are written to w so the browser stores the new
+// pair. It returns "" when there is no usable session (missing cookies,
+// expired or revoked refresh token) — the caller should treat that as
+// unauthenticated. A non-nil error means the refresh itself failed
+// (transport or server error), not that the session is invalid.
+//
+// Only cookie-based sessions are refreshed; explicit Authorization Bearer
+// headers are returned untouched.
+func (c *Client) SessionToken(
+	w http.ResponseWriter,
+	r *http.Request,
+) (string, error) {
+	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
+		return strings.TrimPrefix(header, "Bearer "), nil
+	}
+
+	cookie, err := r.Cookie(c.cfg.CookieName)
+	if err != nil || cookie.Value == "" {
+		return "", nil
+	}
+
+	if _, err := c.Verify(r.Context(), cookie.Value); err == nil {
+		return cookie.Value, nil
+	}
+
+	refreshCookie, err := r.Cookie(c.refreshCookieName())
+	if err != nil || refreshCookie.Value == "" {
+		return "", nil
+	}
+
+	tokens, err := c.refreshSession(r, refreshCookie.Value)
+	if err != nil {
+		return "", err
+	}
+	if tokens == nil {
+		return "", nil
+	}
+
+	c.setSessionCookies(w, r, *tokens)
+	return tokens.AccessToken, nil
+}
+
+// refreshSession exchanges a refresh token for a new token pair. It returns
+// nil, nil when the grant was rejected (invalid_grant): the session is dead.
+func (c *Client) refreshSession(
+	r *http.Request,
+	refreshToken string,
+) (*tokenResponse, error) {
+	if cached, ok := c.cachedRefreshedSession(refreshToken); ok {
+		return &cached, nil
+	}
+
+	form := url.Values{}
+	form.Set("grant_type", "refresh_token")
+	form.Set("refresh_token", refreshToken)
+	if c.cfg.ClientSecret == "" {
+		form.Set("client_id", c.cfg.ClientID) // public client
+	}
+
+	req, err := http.NewRequestWithContext(
+		r.Context(),
+		http.MethodPost,
+		c.cfg.IssuerURL+"/oauth/token",
+		strings.NewReader(form.Encode()),
+	)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	if c.cfg.ClientSecret != "" {
+		req.SetBasicAuth(c.cfg.ClientID, c.cfg.ClientSecret)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: refresh request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusBadRequest {
+		// invalid_grant: rejected, expired, rotated or revoked refresh token.
+		// A concurrent request may already have rotated this same token, so
+		// consult the cache once more before giving up.
+		if cached, ok := c.cachedRefreshedSession(refreshToken); ok {
+			return &cached, nil
+		}
+		return nil, nil
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf(
+			"oidc: refresh endpoint returned status %d",
+			resp.StatusCode,
+		)
+	}
+
+	var tokens tokenResponse
+	if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil ||
+		tokens.AccessToken == "" {
+		return nil, fmt.Errorf("oidc: invalid refresh response")
+	}
+
+	c.storeRefreshedSession(refreshToken, tokens)
+	return &tokens, nil
+}
+
+// revokeRefreshToken asks the issuer to revoke the token's family
+// (RFC 7009). Errors are logged and swallowed: logout must succeed locally
+// even when the issuer is unreachable.
+func (c *Client) revokeRefreshToken(r *http.Request, refreshToken string) {
+	form := url.Values{}
+	form.Set("token", refreshToken)
+	if c.cfg.ClientSecret == "" {
+		form.Set("client_id", c.cfg.ClientID) // public client
+	}
+
+	req, err := http.NewRequestWithContext(
+		r.Context(),
+		http.MethodPost,
+		c.cfg.IssuerURL+"/oauth/revoke",
+		strings.NewReader(form.Encode()),
+	)
+	if err != nil {
+		log.Printf("[OIDC] build revoke request: %v", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if c.cfg.ClientSecret != "" {
+		req.SetBasicAuth(c.cfg.ClientID, c.cfg.ClientSecret)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		log.Printf("[OIDC] revoke request failed: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("[OIDC] revoke endpoint returned status %d", resp.StatusCode)
+	}
+}
+
+func (c *Client) cachedRefreshedSession(
+	refreshToken string,
+) (tokenResponse, bool) {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+
+	cached, ok := c.refreshCache[refreshToken]
+	if !ok || time.Since(cached.storedAt) > refreshCacheTTL {
+		return tokenResponse{}, false
+	}
+
+	return cached.tokens, true
+}
+
+func (c *Client) storeRefreshedSession(
+	refreshToken string,
+	tokens tokenResponse,
+) {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+
+	// Bound the cache: drop expired entries before inserting.
+	for key, cached := range c.refreshCache {
+		if time.Since(cached.storedAt) > refreshCacheTTL {
+			delete(c.refreshCache, key)
+		}
+	}
+
+	c.refreshCache[refreshToken] = cachedSession{
+		tokens:   tokens,
+		storedAt: time.Now(),
+	}
+}
+// LogoutHandler revokes the refresh token server-side (best effort) and
+// clears the session cookies. Mount as POST.
 func (c *Client) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
+	// Best effort: a network failure must not block the local logout.
+	if refreshCookie, err := r.Cookie(c.refreshCookieName()); err == nil &&
+		refreshCookie.Value != "" {
+		c.revokeRefreshToken(r, refreshCookie.Value)
+	}
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     c.cfg.CookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Expires:  time.Unix(0, 0),
+		SameSite: http.SameSiteLaxMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     c.refreshCookieName(),
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,

@@ -27,6 +27,8 @@ type Config struct {
 	AuthorizationCodeTTL  time.Duration
 	AccessTokenTTL        time.Duration
 	IDTokenTTL            time.Duration
+	RefreshTokenTTL       time.Duration
+	RefreshTokenAbsoluteTTL time.Duration
 	UIOrigin              string
 	TrustedProxyCIDRs     []string
 }
@@ -54,6 +56,8 @@ func Load() (Config, error) {
 		AuthorizationCodeTTL: time.Minute,
 		AccessTokenTTL:       5 * time.Minute,
 		IDTokenTTL:           5 * time.Minute,
+		RefreshTokenTTL:      7 * 24 * time.Hour,
+		RefreshTokenAbsoluteTTL: 30 * 24 * time.Hour,
 		UIOrigin: strings.TrimRight(
 			strings.TrimSpace(os.Getenv("UI_ORIGIN")),
 			"/",
@@ -161,6 +165,26 @@ func (c Config) Validate() error {
 			errs,
 			errors.New(
 				"ID token lifetime must be between zero and one hour",
+			),
+		)
+	}
+
+	if c.RefreshTokenTTL <= 0 ||
+		c.RefreshTokenTTL > 30*24*time.Hour {
+		errs = append(
+			errs,
+			errors.New(
+				"refresh token lifetime must be between zero and thirty days",
+			),
+		)
+	}
+
+	if c.RefreshTokenAbsoluteTTL < c.RefreshTokenTTL ||
+		c.RefreshTokenAbsoluteTTL > 365*24*time.Hour {
+		errs = append(
+			errs,
+			errors.New(
+				"refresh token absolute lifetime must be between the refresh token lifetime and one year",
 			),
 		)
 	}

@@ -212,6 +212,16 @@ func (h *Handler) UpdateUser(
 			h.internalError(writer, request, err)
 			return
 		}
+
+		if h.refreshTokens != nil {
+			if err := h.refreshTokens.RevokeAllForUser(
+				request.Context(),
+				userID,
+			); err != nil {
+				h.internalError(writer, request, err)
+				return
+			}
+		}
 	}
 
 	if err := h.database.WithContext(request.Context()).
@@ -282,6 +292,18 @@ func (h *Handler) ResetPassword(
 	); err != nil {
 		h.internalError(writer, request, err)
 		return
+	}
+
+	// A password reset must kill refresh tokens too: otherwise a stolen
+	// refresh token keeps minting access tokens after the reset.
+	if h.refreshTokens != nil {
+		if err := h.refreshTokens.RevokeAllForUser(
+			request.Context(),
+			userID,
+		); err != nil {
+			h.internalError(writer, request, err)
+			return
+		}
 	}
 
 	h.recordAudit(

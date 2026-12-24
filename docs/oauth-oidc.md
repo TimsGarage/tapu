@@ -190,7 +190,22 @@ Successful response:
 }
 ```
 
-Tapu does not currently issue refresh tokens.
+Tapu issues refresh tokens to **confidential clients only** (public browser
+clients would have to store them in script-reachable storage). The token
+response then includes `refresh_token` and `refresh_expires_in`.
+
+Refresh tokens are **rotated** on every use: `grant_type=refresh_token`
+returns a new refresh token and invalidates the presented one. Replaying an
+already-rotated token revokes the entire token family (replay detection) and
+records a `refresh_token.replayed` audit event. Replays within 60 seconds of
+rotation are treated as concurrent legitimate refreshes: the grant fails but
+the family survives. Each refresh re-checks that the user is active, the
+client and service are enabled, and both still have access grants — disabling
+any of them kills the session at the next refresh. Default lifetime: 7 days
+sliding (`RefreshTokenTTL`), capped at 30 days absolute per token family
+(`RefreshTokenAbsoluteTTL`). Password resets and user disabling revoke all of
+the user's refresh tokens. `POST /oauth/revoke` (RFC 7009) revokes a token
+family on logout; invalid tokens still receive a 200.
 
 ## Access tokens
 

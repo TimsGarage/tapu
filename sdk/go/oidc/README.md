@@ -31,6 +31,17 @@ The access token is stored in an HttpOnly, SameSite=Lax cookie. Pure API
 backends that don't do browser logins don't need this module at all — just
 verify Bearer tokens with `sdk/go/tapujwt`.
 
+## Refreshing sessions
+
+When Tapu issues a refresh token (confidential clients), the callback also
+sets a second HttpOnly cookie (`<CookieName>_refresh`). Call
+`client.SessionToken(w, r)` per request instead of reading the cookie
+yourself: it returns a valid access token, transparently refreshing an
+expired one through the refresh cookie and writing the rotated pair back to
+`w`. It returns `""` when the session is dead (caller redirects to login).
+Concurrent requests carrying the same rotated refresh token converge on a
+short-lived in-memory cache, so rotation never breaks in-flight requests.
+
 ## Releases
 
 Tagged as `sdk/go/oidc/v*` (see `publish-oidc.yml`); consumers run

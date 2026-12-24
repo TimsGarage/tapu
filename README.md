@@ -203,7 +203,7 @@ make e2e-test
 
 ## Current limitations
 
-- No refresh tokens
+- Refresh tokens only for confidential clients (rotated, reuse revokes the family)
 - No machine Client Credentials grant yet
 - No MFA or passkeys
 - No email recovery

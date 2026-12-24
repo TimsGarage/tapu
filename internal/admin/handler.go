@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,12 +19,21 @@ import (
 
 const maximumJSONBodySize = 64 * 1024
 
+// RefreshTokenRevoker revokes all refresh tokens of a user. Implemented by
+// the oauth package's repository; declared here as an interface because the
+// oauth package already imports admin (an import in the other direction
+// would be a cycle).
+type RefreshTokenRevoker interface {
+	RevokeAllForUser(ctx context.Context, userID uuid.UUID) error
+}
+
 type Handler struct {
-	logger    *slog.Logger
-	database  *gorm.DB
-	passwords *identity.PasswordHasher
-	sessions  *session.Manager
-	audit     *audit.Repository
+	logger        *slog.Logger
+	database      *gorm.DB
+	passwords     *identity.PasswordHasher
+	sessions      *session.Manager
+	audit         *audit.Repository
+	refreshTokens RefreshTokenRevoker
 }
 
 func NewHandler(
@@ -32,13 +42,15 @@ func NewHandler(
 	passwords *identity.PasswordHasher,
 	sessions *session.Manager,
 	auditRepository *audit.Repository,
+	refreshTokens RefreshTokenRevoker,
 ) *Handler {
 	return &Handler{
-		logger:    logger,
-		database:  database,
-		passwords: passwords,
-		sessions:  sessions,
-		audit:     auditRepository,
+		logger:        logger,
+		database:      database,
+		passwords:     passwords,
+		sessions:      sessions,
+		audit:         auditRepository,
+		refreshTokens: refreshTokens,
 	}
 }
 

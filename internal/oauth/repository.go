@@ -529,3 +529,415 @@ func parseOrigin(value string) (string, error) {
 		parsed.Scheme + "://" + parsed.Host,
 	), nil
 }
+
+// RevokeFamilyByToken revokes the whole family of the presented refresh
+// token (logout). The client must own the token. Returns the token's user ID
+// on success; ErrInvalidGrant (with a nil user ID) for unknown, malformed or
+// foreign tokens — callers may map that to a success response per RFC 7009
+// to avoid token scanning.
+func (r *Repository) RevokeFamilyByToken(
+	ctx context.Context,
+	rawToken string,
+	clientID uuid.UUID,
+) (uuid.UUID, error) {
+	if !ValidRefreshToken(rawToken) {
+		return uuid.Nil, ErrInvalidGrant
+	}
+
+	tokenHash := HashRefreshToken(rawToken)
+	now := time.Now().UTC()
+
+	var userID uuid.UUID
+
+	err := r.database.WithContext(ctx).Transaction(
+		func(transaction *gorm.DB) error {
+			var stored RefreshToken
+
+			err := transaction.
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("token_hash = ?", tokenHash).
+				First(&stored).
+				Error
+
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrInvalidGrant
+			}
+
+			if err != nil {
+				return fmt.Errorf("lock refresh token: %w", err)
+			}
+
+			if stored.OAuthClientID != clientID {
+				return ErrInvalidGrant
+			}
+
+			if err := transaction.
+				Model(&RefreshToken{}).
+				Where(
+					"family_id = ? AND revoked_at IS NULL",
+					stored.FamilyID,
+				).
+				Update("revoked_at", now).
+				Error; err != nil {
+				return fmt.Errorf("revoke refresh token family: %w", err)
+			}
+
+			userID = stored.UserID
+			return nil
+		},
+	)
+
+	if errors.Is(err, ErrInvalidGrant) {
+		return uuid.Nil, ErrInvalidGrant
+	}
+
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	return userID, nil
+}
+
+// RevokeAllForUser revokes every live refresh token of a user. Called when
+// the user is disabled or their password is reset, so stolen refresh tokens
+// die together with the IAM sessions.
+func (r *Repository) RevokeAllForUser(
+	ctx context.Context,
+	userID uuid.UUID,
+) error {
+	now := time.Now().UTC()
+
+	if err := r.database.WithContext(ctx).
+		Model(&RefreshToken{}).
+		Where("user_id = ? AND revoked_at IS NULL", userID).
+		Update("revoked_at", now).
+		Error; err != nil {
+		return fmt.Errorf("revoke user refresh tokens: %w", err)
+	}
+
+	return nil
+}
+
+// ConsumedRefreshToken is a refresh token that was successfully rotated,
+// together with the user, client and service it belongs to.
+type ConsumedRefreshToken struct {
+	Token   RefreshToken
+	User    identity.User
+	Client  admin.OAuthClient
+	Service admin.Service
+}
+
+// RotateRefreshTokenInput carries the new token material the handler
+// generated; the repository performs the atomic rotation.
+type RotateRefreshTokenInput struct {
+	RawToken      string
+	OAuthClientID uuid.UUID
+	NewTokenHash  []byte
+	NewExpiresAt  time.Time
+	// AbsoluteTTL caps the whole rotation chain: the replacement expires at
+	// min(NewExpiresAt, familyStart+AbsoluteTTL). Zero disables the cap.
+	AbsoluteTTL time.Duration
+}
+
+// RefreshTokenReplayError signals reuse of an already-rotated refresh token
+// outside the grace window: the family has been revoked and the event must
+// be audited. It matches errors.Is(err, ErrInvalidGrant).
+type RefreshTokenReplayError struct {
+	FamilyID uuid.UUID
+	UserID   uuid.UUID
+}
+
+func (e *RefreshTokenReplayError) Error() string {
+	return "refresh token replay detected"
+}
+
+func (e *RefreshTokenReplayError) Is(target error) bool {
+	return target == ErrInvalidGrant
+}
+
+// refreshTokenReplayGrace bounds how long after rotation a replayed token is
+// treated as a concurrent legitimate refresh (failed grant, no family
+// revocation) instead of an attack. Multi-instance deployments can otherwise
+// revoke a user's whole session on a benign race.
+const refreshTokenReplayGrace = 60 * time.Second
+
+// CreateRefreshToken stores a newly issued refresh token (hash only).
+func (r *Repository) CreateRefreshToken(
+	ctx context.Context,
+	refreshToken *RefreshToken,
+) error {
+	if err := r.database.WithContext(ctx).
+		Create(refreshToken).
+		Error; err != nil {
+		return fmt.Errorf("create refresh token: %w", err)
+	}
+
+	return nil
+}
+
+// RotateRefreshToken consumes a refresh token and stores its replacement in
+// one transaction. Reuse of an already-rotated token revokes the whole
+// token family (refresh-token replay detection) and fails the grant.
+func (r *Repository) RotateRefreshToken(
+	ctx context.Context,
+	input RotateRefreshTokenInput,
+) (*ConsumedRefreshToken, error) {
+	if !ValidRefreshToken(input.RawToken) ||
+		len(input.NewTokenHash) == 0 {
+		return nil, ErrInvalidGrant
+	}
+
+	tokenHash := HashRefreshToken(input.RawToken)
+	now := time.Now().UTC()
+
+	var consumed ConsumedRefreshToken
+	// Replay handling: the family revocation must COMMIT, so the transaction
+	// returns nil and the grant is failed after the transaction closes.
+	// Returning an error here would roll the revocation back and replay
+	// detection would never persist.
+	var replay *RefreshTokenReplayError
+
+	err := r.database.WithContext(ctx).Transaction(
+		func(transaction *gorm.DB) error {
+			var stored RefreshToken
+
+			err := transaction.
+				Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("token_hash = ?", tokenHash).
+				First(&stored).
+				Error
+
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrInvalidGrant
+			}
+
+			if err != nil {
+				return fmt.Errorf(
+					"lock refresh token: %w",
+					err,
+				)
+			}
+
+			if stored.RevokedAt != nil {
+				return ErrInvalidGrant
+			}
+
+			if stored.RotatedAt != nil {
+				// Within the grace window this is most likely a concurrent
+				// legitimate refresh (multi-instance race): fail the grant
+				// but do not revoke the family.
+				if now.Sub(*stored.RotatedAt) <= refreshTokenReplayGrace {
+					return ErrInvalidGrant
+				}
+
+				// Replay of a consumed token outside the grace window:
+				// revoke the entire family and report it for auditing.
+				if err := transaction.
+					Model(&RefreshToken{}).
+					Where(
+						"family_id = ? AND revoked_at IS NULL",
+						stored.FamilyID,
+					).
+					Update("revoked_at", now).
+					Error; err != nil {
+					return fmt.Errorf(
+						"revoke refresh token family: %w",
+						err,
+					)
+				}
+
+				replay = &RefreshTokenReplayError{
+					FamilyID: stored.FamilyID,
+					UserID:   stored.UserID,
+				}
+				return nil
+			}
+
+			if !stored.ExpiresAt.After(now) ||
+				stored.OAuthClientID != input.OAuthClientID {
+				return ErrInvalidGrant
+			}
+
+			var user identity.User
+			if err := transaction.
+				Where(
+					"id = ? AND status = ?",
+					stored.UserID,
+					identity.StatusActive,
+				).
+				First(&user).
+				Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrInvalidGrant
+				}
+
+				return fmt.Errorf(
+					"find refresh token user: %w",
+					err,
+				)
+			}
+
+			var client admin.OAuthClient
+			if err := transaction.
+				Where(
+					"id = ? AND enabled = TRUE",
+					stored.OAuthClientID,
+				).
+				First(&client).
+				Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrInvalidGrant
+				}
+
+				return fmt.Errorf(
+					"find refresh token client: %w",
+					err,
+				)
+			}
+
+			var service admin.Service
+			if err := transaction.
+				Where(
+					"id = ? AND enabled = TRUE",
+					stored.ServiceID,
+				).
+				First(&service).
+				Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrInvalidGrant
+				}
+
+				return fmt.Errorf(
+					"find refresh token service: %w",
+					err,
+				)
+			}
+
+			var clientAccessCount int64
+			if err := transaction.
+				Model(&admin.OAuthClientService{}).
+				Where(
+					"oauth_client_id = ? AND service_id = ?",
+					client.ID,
+					service.ID,
+				).
+				Count(&clientAccessCount).
+				Error; err != nil {
+				return fmt.Errorf(
+					"check client access: %w",
+					err,
+				)
+			}
+
+			if clientAccessCount != 1 {
+				return ErrInvalidGrant
+			}
+
+			var userAccessCount int64
+			if err := transaction.
+				Model(&admin.UserServiceAccess{}).
+				Where(
+					"user_id = ? AND service_id = ?",
+					user.ID,
+					service.ID,
+				).
+				Count(&userAccessCount).
+				Error; err != nil {
+				return fmt.Errorf(
+					"check user access: %w",
+					err,
+				)
+			}
+
+			if userAccessCount != 1 {
+				return ErrInvalidGrant
+			}
+
+			result := transaction.
+				Model(&RefreshToken{}).
+				Where(
+					"id = ? AND rotated_at IS NULL",
+					stored.ID,
+				).
+				Update("rotated_at", now)
+
+			if result.Error != nil {
+				return fmt.Errorf(
+					"rotate refresh token: %w",
+					result.Error,
+				)
+			}
+
+			if result.RowsAffected != 1 {
+				return ErrInvalidGrant
+			}
+
+			// Absolute chain cap: the replacement never outlives
+			// familyStart+AbsoluteTTL, so a periodically-used token cannot
+			// live forever.
+			newExpiresAt := input.NewExpiresAt
+			if input.AbsoluteTTL > 0 {
+				var familyStart time.Time
+				if err := transaction.
+					Model(&RefreshToken{}).
+					Where("family_id = ?", stored.FamilyID).
+					Select("MIN(created_at)").
+					Scan(&familyStart).
+					Error; err != nil {
+					return fmt.Errorf(
+						"find refresh token family start: %w",
+						err,
+					)
+				}
+				if cap := familyStart.Add(input.AbsoluteTTL); cap.Before(newExpiresAt) {
+					newExpiresAt = cap
+				}
+			}
+
+			replacement := RefreshToken{
+				ID:            uuid.New(),
+				TokenHash:     input.NewTokenHash,
+				FamilyID:      stored.FamilyID,
+				UserID:        stored.UserID,
+				OAuthClientID: stored.OAuthClientID,
+				ServiceID:     stored.ServiceID,
+				Scope:         stored.Scope,
+				Nonce:         stored.Nonce,
+				CreatedAt:     now,
+				ExpiresAt:     newExpiresAt,
+			}
+
+			if err := transaction.
+				Create(&replacement).
+				Error; err != nil {
+				return fmt.Errorf(
+					"store rotated refresh token: %w",
+					err,
+				)
+			}
+
+			consumed = ConsumedRefreshToken{
+				Token:   stored,
+				User:    user,
+				Client:  client,
+				Service: service,
+			}
+
+			return nil
+		},
+	)
+
+	if replay != nil {
+		return nil, replay
+	}
+
+	if errors.Is(err, ErrInvalidGrant) {
+		return nil, ErrInvalidGrant
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return &consumed, nil
+}

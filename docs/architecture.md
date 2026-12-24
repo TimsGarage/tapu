@@ -155,7 +155,7 @@ Tapu currently publishes one signing key through JWKS.
 
 ## Current limitations
 
-- No refresh tokens
+- Refresh tokens only for confidential clients (rotated, reuse revokes the family)
 - No Client Credentials grant yet
 - No MFA or passkeys
 - No account recovery

@@ -4,10 +4,12 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,9 +17,39 @@ import (
 	"github.com/timsgarage/tapu/sdk/go/tapujwt"
 )
 
+// fakeStats tracks the fake token endpoint's refresh-grant state: which
+// refresh tokens were issued, which were consumed (rotated), and how many
+// refresh grants were served.
+type fakeStats struct {
+	mu           sync.Mutex
+	refreshCalls int
+	revokeCalls  int
+	revokedTokens []string
+	issued       map[string]bool
+	used         map[string]bool
+	counter      int
+}
+
+func (s *fakeStats) RefreshCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refreshCalls
+}
+
+func (s *fakeStats) RevokeCalls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.revokedTokens...)
+}
+
 // fakeTapu serves JWKS + token endpoint and records the authorize redirect.
-func fakeTapu(t *testing.T) (issuer string, priv ed25519.PrivateKey, lastAuthURL *url.URL) {
+func fakeTapu(t *testing.T) (issuer string, priv ed25519.PrivateKey, stats *fakeStats) {
 	t.Helper()
+
+	stats = &fakeStats{
+		issued: map[string]bool{},
+		used:   map[string]bool{},
+	}
 
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -39,7 +71,33 @@ func fakeTapu(t *testing.T) (issuer string, priv ed25519.PrivateKey, lastAuthURL
 			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
-		if r.PostFormValue("grant_type") != "authorization_code" {
+		grant := r.PostFormValue("grant_type")
+		var refreshToken string
+		switch grant {
+		case "authorization_code":
+			refreshToken = "refresh-0"
+			stats.mu.Lock()
+			stats.issued[refreshToken] = true
+			stats.mu.Unlock()
+		case "refresh_token":
+			presented := r.PostFormValue("refresh_token")
+			stats.mu.Lock()
+			stats.refreshCalls++
+			ok := stats.issued[presented] && !stats.used[presented]
+			if ok {
+				stats.used[presented] = true
+				stats.counter++
+				refreshToken = fmt.Sprintf("refresh-%d", stats.counter)
+				stats.issued[refreshToken] = true
+			}
+			stats.mu.Unlock()
+			if !ok {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+				return
+			}
+		default:
 			http.Error(w, "bad grant", http.StatusBadRequest)
 			return
 		}
@@ -59,15 +117,29 @@ func fakeTapu(t *testing.T) (issuer string, priv ed25519.PrivateKey, lastAuthURL
 		signed, _ := tok.SignedString(priv)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"access_token": signed,
-			"token_type":   "Bearer",
-			"expires_in":   3600,
+			"access_token":       signed,
+			"token_type":         "Bearer",
+			"expires_in":         3600,
+			"refresh_token":      refreshToken,
+			"refresh_expires_in": 3600,
 		})
+	})
+	mux.HandleFunc("/oauth/revoke", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		stats.mu.Lock()
+		stats.revokeCalls++
+		stats.revokedTokens = append(stats.revokedTokens, r.PostFormValue("token"))
+		stats.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{})
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	return server.URL, priv, nil
+	return server.URL, priv, stats
 }
 
 func issuerURL(host string, tls bool) string {

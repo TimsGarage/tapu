@@ -1,7 +1,7 @@
 # Tapu — LLM Integration Cheat Sheet
 
 Tapu is a self-hosted OAuth 2.0/OIDC IAM. EdDSA JWTs, Auth Code + PKCE S256 only.
-JWKS: `{issuer}/.well-known/jwks.json`. Scopes: `openid profile`. No refresh tokens.
+JWKS: `{issuer}/.well-known/jwks.json`. Scopes: `openid profile`. Refresh tokens: confidential clients only, rotated on use, reuse revokes the family.
 
 ## Libraries (all inside this repo)
 

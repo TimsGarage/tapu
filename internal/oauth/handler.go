@@ -36,6 +36,8 @@ type Handler struct {
 	publicKey            ed25519.PublicKey
 	issuerURL            string
 	authorizationCodeTTL time.Duration
+	refreshTokenTTL      time.Duration
+	refreshTokenAbsoluteTTL time.Duration
 }
 
 func NewHandler(
@@ -46,6 +48,8 @@ func NewHandler(
 	publicKey ed25519.PublicKey,
 	issuerURL string,
 	authorizationCodeTTL time.Duration,
+	refreshTokenTTL time.Duration,
+	refreshTokenAbsoluteTTL time.Duration,
 ) *Handler {
 	return &Handler{
 		logger:               logger,
@@ -55,6 +59,8 @@ func NewHandler(
 		publicKey:            publicKey,
 		issuerURL:            issuerURL,
 		authorizationCodeTTL: authorizationCodeTTL,
+		refreshTokenTTL:      refreshTokenTTL,
+		refreshTokenAbsoluteTTL: refreshTokenAbsoluteTTL,
 	}
 }
 
@@ -342,13 +348,14 @@ func (h *Handler) Token(
 		return
 	}
 
-	if request.PostFormValue("grant_type") !=
-		"authorization_code" {
+	grantType := request.PostFormValue("grant_type")
+	if grantType != "authorization_code" &&
+		grantType != "refresh_token" {
 		writeOAuthError(
 			writer,
 			http.StatusBadRequest,
 			"unsupported_grant_type",
-			"Only authorization_code is supported.",
+			"Only authorization_code and refresh_token are supported.",
 		)
 		return
 	}
@@ -366,6 +373,11 @@ func (h *Handler) Token(
 			"invalid_client",
 			"Client authentication failed.",
 		)
+		return
+	}
+
+	if grantType == "refresh_token" {
+		h.tokenRefreshGrant(writer, request, client)
 		return
 	}
 
@@ -457,17 +469,316 @@ func (h *Handler) Token(
 		expiresIn = 0
 	}
 
-	writeTokenJSON(
+	// Refresh tokens are issued to confidential clients only: they keep the
+	// token server-side, while public (browser) clients would have to store
+	// it in script-reachable storage.
+	refreshToken := ""
+	refreshExpiresIn := int64(0)
+	if consumed.Client.ClientType == admin.ClientTypeConfidential {
+		refreshToken, refreshExpiresIn, err = h.issueRefreshToken(
+			request,
+			consumed.User.ID,
+			consumed.Client.ID,
+			consumed.Service.ID,
+			consumed.Code.Scope,
+			consumed.Code.Nonce,
+			uuid.New(),
+		)
+		if err != nil {
+			h.internalError(writer, request, err)
+			return
+		}
+	}
+
+	writeTokenResponse(
 		writer,
-		http.StatusOK,
-		map[string]any{
-			"access_token": accessToken,
-			"token_type":   "Bearer",
-			"expires_in":   expiresIn,
-			"id_token":     idToken,
-			"scope":        consumed.Code.Scope,
+		accessToken,
+		idToken,
+		expiresIn,
+		consumed.Code.Scope,
+		refreshToken,
+		refreshExpiresIn,
+	)
+}
+
+// Revoke handles POST /oauth/revoke (RFC 7009): revokes the family of the
+// presented refresh token. Invalid tokens still get a 200 so the endpoint
+// cannot be used to scan for valid tokens; only client authentication
+// failures are rejected.
+func (h *Handler) Revoke(
+	writer http.ResponseWriter,
+	request *http.Request,
+) {
+	request.Body = http.MaxBytesReader(
+		writer,
+		request.Body,
+		maximumTokenRequestSize,
+	)
+
+	if err := request.ParseForm(); err != nil {
+		writeOAuthError(
+			writer,
+			http.StatusBadRequest,
+			"invalid_request",
+			"Invalid revocation request.",
+		)
+		return
+	}
+
+	client, authError := h.authenticateTokenClient(request)
+	if authError != nil {
+		writer.Header().Set(
+			"WWW-Authenticate",
+			`Basic realm="oauth-token"`,
+		)
+
+		writeOAuthError(
+			writer,
+			http.StatusUnauthorized,
+			"invalid_client",
+			"Client authentication failed.",
+		)
+		return
+	}
+
+	rawToken := request.PostFormValue("token")
+	if anyValueTooLong(rawToken) {
+		writeTokenJSON(writer, http.StatusOK, map[string]any{})
+		return
+	}
+
+	userID, err := h.repository.RevokeFamilyByToken(
+		request.Context(),
+		rawToken,
+		client.ID,
+	)
+	if err != nil && !errors.Is(err, ErrInvalidGrant) {
+		h.internalError(writer, request, err)
+		return
+	}
+
+	if err == nil {
+		h.recordAudit(
+			request,
+			userID,
+			"refresh_token.revoked",
+			"oauth_client",
+			client.ID,
+			map[string]any{
+				"clientId": client.ClientID,
+			},
+		)
+	}
+
+	writeTokenJSON(writer, http.StatusOK, map[string]any{})
+}
+
+// tokenRefreshGrant handles grant_type=refresh_token: rotate the presented
+// refresh token and issue a fresh access/ID token pair.
+func (h *Handler) tokenRefreshGrant(
+	writer http.ResponseWriter,
+	request *http.Request,
+	client *admin.OAuthClient,
+) {
+	rawToken := request.PostFormValue("refresh_token")
+
+	if anyValueTooLong(rawToken) {
+		writeOAuthError(
+			writer,
+			http.StatusBadRequest,
+			"invalid_grant",
+			"Refresh token is invalid.",
+		)
+		return
+	}
+
+	newRawToken, newTokenHash, err := GenerateRefreshToken()
+	if err != nil {
+		h.internalError(writer, request, err)
+		return
+	}
+
+	newExpiresAt := time.Now().UTC().Add(h.refreshTokenTTL)
+
+	consumed, err := h.repository.RotateRefreshToken(
+		request.Context(),
+		RotateRefreshTokenInput{
+			RawToken:      rawToken,
+			OAuthClientID: client.ID,
+			NewTokenHash:  newTokenHash,
+			NewExpiresAt:  newExpiresAt,
+			AbsoluteTTL:   h.refreshTokenAbsoluteTTL,
 		},
 	)
+
+	// Replay outside the grace window: the family is already revoked by the
+	// repository; record the theft signal before rejecting the grant.
+	var replayErr *RefreshTokenReplayError
+	if errors.As(err, &replayErr) {
+		h.recordAudit(
+			request,
+			replayErr.UserID,
+			"refresh_token.replayed",
+			"refresh_token_family",
+			replayErr.FamilyID,
+			map[string]any{
+				"clientId": client.ClientID,
+			},
+		)
+	}
+
+	if errors.Is(err, ErrInvalidGrant) {
+		writeOAuthError(
+			writer,
+			http.StatusBadRequest,
+			"invalid_grant",
+			"Refresh token is invalid.",
+		)
+		return
+	}
+
+	if err != nil {
+		h.internalError(writer, request, err)
+		return
+	}
+
+	nonce := ""
+	if consumed.Token.Nonce != nil {
+		nonce = *consumed.Token.Nonce
+	}
+
+	tokenInput := token.UserTokenInput{
+		UserID:          consumed.User.ID,
+		Username:        consumed.User.Username,
+		ClientID:        consumed.Client.ClientID,
+		ServiceAudience: consumed.Service.Audience,
+		Scope:           consumed.Token.Scope,
+		Nonce:           nonce,
+	}
+
+	accessToken, accessExpiration, err :=
+		h.signer.SignAccessToken(tokenInput)
+	if err != nil {
+		h.internalError(writer, request, err)
+		return
+	}
+
+	idToken, _, err := h.signer.SignIDToken(tokenInput)
+	if err != nil {
+		h.internalError(writer, request, err)
+		return
+	}
+
+	h.recordAudit(
+		request,
+		consumed.User.ID,
+		"token.refreshed",
+		"oauth_client",
+		consumed.Client.ID,
+		map[string]any{
+			"clientId": consumed.Client.ClientID,
+			"audience": consumed.Service.Audience,
+		},
+	)
+
+	expiresIn := int64(
+		time.Until(accessExpiration).Round(time.Second).Seconds(),
+	)
+	if expiresIn < 0 {
+		expiresIn = 0
+	}
+
+	refreshExpiresIn := int64(
+		time.Until(newExpiresAt).Round(time.Second).Seconds(),
+	)
+	if refreshExpiresIn < 0 {
+		refreshExpiresIn = 0
+	}
+
+	writeTokenResponse(
+		writer,
+		accessToken,
+		idToken,
+		expiresIn,
+		consumed.Token.Scope,
+		newRawToken,
+		refreshExpiresIn,
+	)
+}
+
+// issueRefreshToken generates, stores and returns a new refresh token.
+func (h *Handler) issueRefreshToken(
+	request *http.Request,
+	userID uuid.UUID,
+	clientID uuid.UUID,
+	serviceID uuid.UUID,
+	scope string,
+	nonce *string,
+	familyID uuid.UUID,
+) (string, int64, error) {
+	rawToken, tokenHash, err := GenerateRefreshToken()
+	if err != nil {
+		return "", 0, err
+	}
+
+	now := time.Now().UTC()
+	expiresAt := now.Add(h.refreshTokenTTL)
+
+	stored := RefreshToken{
+		ID:            uuid.New(),
+		TokenHash:     tokenHash,
+		FamilyID:      familyID,
+		UserID:        userID,
+		OAuthClientID: clientID,
+		ServiceID:     serviceID,
+		Scope:         scope,
+		Nonce:         nonce,
+		CreatedAt:     now,
+		ExpiresAt:     expiresAt,
+	}
+
+	if err := h.repository.CreateRefreshToken(
+		request.Context(),
+		&stored,
+	); err != nil {
+		return "", 0, err
+	}
+
+	expiresIn := int64(
+		time.Until(expiresAt).Round(time.Second).Seconds(),
+	)
+	if expiresIn < 0 {
+		expiresIn = 0
+	}
+
+	return rawToken, expiresIn, nil
+}
+
+// writeTokenResponse writes a token endpoint success body, including the
+// refresh token pair when one was issued.
+func writeTokenResponse(
+	writer http.ResponseWriter,
+	accessToken string,
+	idToken string,
+	expiresIn int64,
+	scope string,
+	refreshToken string,
+	refreshExpiresIn int64,
+) {
+	response := map[string]any{
+		"access_token": accessToken,
+		"token_type":   "Bearer",
+		"expires_in":   expiresIn,
+		"id_token":     idToken,
+		"scope":        scope,
+	}
+
+	if refreshToken != "" {
+		response["refresh_token"] = refreshToken
+		response["refresh_expires_in"] = refreshExpiresIn
+	}
+
+	writeTokenJSON(writer, http.StatusOK, response)
 }
 
 func (h *Handler) UserInfo(
