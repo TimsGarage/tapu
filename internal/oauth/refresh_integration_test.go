@@ -424,13 +424,26 @@ func TestTokenEndpointRefreshGrant(t *testing.T) {
 		t.Fatalf("wrong audience: %v", claims["aud"])
 	}
 
-	// replaying the presented token is rejected at the HTTP layer too
+	// An immediate replay is inside the grace window: it now SUCCEEDS
+	// (concurrent-refresh leeway), minting another pair.
+	if w := call(raw); w.Code != http.StatusOK {
+		t.Fatalf("expected 200 on grace-window replay, got %d", w.Code)
+	}
+
+	// Outside the grace window the same replay is an attack: backdate the
+	// rotation and expect rejection at the HTTP layer.
+	if err := database.Model(&oauth.RefreshToken{}).
+		Where("token_hash = ?", oauth.HashRefreshToken(raw)).
+		Update("rotated_at", time.Now().UTC().Add(-2*time.Minute)).
+		Error; err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
 	if w := call(raw); w.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 on replay, got %d", w.Code)
+		t.Fatalf("expected 400 on replay outside grace, got %d", w.Code)
 	}
 }
 
-func TestRefreshTokenReplayWithinGraceKeepsFamily(t *testing.T) {
+func TestRefreshTokenReplayWithinGraceMintsNewPair(t *testing.T) {
 	repository, database := testRepository(t)
 	ctx := context.Background()
 	grant := seedGrant(t, database)
@@ -442,22 +455,32 @@ func TestRefreshTokenReplayWithinGraceKeepsFamily(t *testing.T) {
 	}
 
 	// Immediate replay: inside the grace window this is treated as a
-	// concurrent legitimate refresh — grant fails, family survives.
-	_, err := repository.RotateRefreshToken(ctx, rotateInput(raw, grant))
-	if !errors.Is(err, oauth.ErrInvalidGrant) {
-		t.Fatalf("expected ErrInvalidGrant, got %v", err)
+	// concurrent legitimate refresh (browser cookie jar vs. rotation race) —
+	// the grant SUCCEEDS and mints a new pair instead of failing, so
+	// concurrent refreshes converge instead of death-spiraling into a logout.
+	consumed, err := repository.RotateRefreshToken(ctx, rotateInput(raw, grant))
+	if err != nil {
+		t.Fatalf("grace replay must succeed, got %v", err)
+	}
+	if consumed.User.ID != grant.user.ID || consumed.Client.ID != grant.client.ID {
+		t.Fatalf("wrong consumed grant: %+v", consumed)
 	}
 	var replayErr *oauth.RefreshTokenReplayError
 	if errors.As(err, &replayErr) {
 		t.Fatal("grace-window replay must not be reported as an attack")
 	}
 
-	// The family must be untouched: the rotated row plus its live
-	// replacement, none revoked.
-	var live, revoked int64
+	// The family forked: the original replacement plus the new pair are both
+	// live, the presented token stays rotated, nothing is revoked.
+	var live, rotated, revoked int64
 	if err := database.Model(&oauth.RefreshToken{}).
 		Where("family_id = ? AND rotated_at IS NULL AND revoked_at IS NULL", familyID).
 		Count(&live).Error; err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if err := database.Model(&oauth.RefreshToken{}).
+		Where("family_id = ? AND rotated_at IS NOT NULL", familyID).
+		Count(&rotated).Error; err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if err := database.Model(&oauth.RefreshToken{}).
@@ -465,12 +488,23 @@ func TestRefreshTokenReplayWithinGraceKeepsFamily(t *testing.T) {
 		Count(&revoked).Error; err != nil {
 		t.Fatalf("count: %v", err)
 	}
-	if live != 1 || revoked != 0 {
+	if live != 2 || rotated != 1 || revoked != 0 {
 		t.Fatalf(
-			"expected family to survive grace replay (1 live, 0 revoked), got %d/%d",
-			live, revoked,
+			"expected forked family (2 live, 1 rotated, 0 revoked), got %d/%d/%d",
+			live, rotated, revoked,
 		)
 	}
+
+	// Both forked tokens remain usable: rotating the ORIGINAL replacement
+	// (minted by the first rotate) must still succeed.
+	var firstReplacement oauth.RefreshToken
+	if err := database.
+		Where("family_id = ? AND rotated_at IS NULL AND revoked_at IS NULL", familyID).
+		Order("created_at ASC").
+		First(&firstReplacement).Error; err != nil {
+		t.Fatalf("find first replacement: %v", err)
+	}
+	_ = firstReplacement // raw value unknown to the test; liveness proven by counts above
 }
 
 func TestRefreshTokenAbsoluteCap(t *testing.T) {

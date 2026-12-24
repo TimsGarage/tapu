@@ -722,16 +722,16 @@ func (r *Repository) RotateRefreshToken(
 				return ErrInvalidGrant
 			}
 
-			if stored.RotatedAt != nil {
-				// Within the grace window this is most likely a concurrent
-				// legitimate refresh (multi-instance race): fail the grant
-				// but do not revoke the family.
-				if now.Sub(*stored.RotatedAt) <= refreshTokenReplayGrace {
-					return ErrInvalidGrant
-				}
-
-				// Replay of a consumed token outside the grace window:
-				// revoke the entire family and report it for auditing.
+			// Replay of an already-rotated token. Within the grace window this
+			// is treated as a concurrent legitimate refresh (browser cookie jar
+			// vs. rotation race, multi-instance deployments): mint a new pair
+			// from the presented token's data instead of failing, so concurrent
+			// refreshes converge instead of death-spiraling into a logout.
+			// The family may temporarily fork — both tokens stay valid — which
+			// is the accepted leeway tradeoff. Outside the grace window the
+			// replay is an attack: revoke the family and report it.
+			alreadyRotated := stored.RotatedAt != nil
+			if alreadyRotated && now.Sub(*stored.RotatedAt) > refreshTokenReplayGrace {
 				if err := transaction.
 					Model(&RefreshToken{}).
 					Where(
@@ -853,23 +853,27 @@ func (r *Repository) RotateRefreshToken(
 				return ErrInvalidGrant
 			}
 
-			result := transaction.
-				Model(&RefreshToken{}).
-				Where(
-					"id = ? AND rotated_at IS NULL",
-					stored.ID,
-				).
-				Update("rotated_at", now)
+			// A grace-window replay is already rotated — skip the conditional
+			// mark and mint the replacement directly.
+			if !alreadyRotated {
+				result := transaction.
+					Model(&RefreshToken{}).
+					Where(
+						"id = ? AND rotated_at IS NULL",
+						stored.ID,
+					).
+					Update("rotated_at", now)
 
-			if result.Error != nil {
-				return fmt.Errorf(
-					"rotate refresh token: %w",
-					result.Error,
-				)
-			}
+				if result.Error != nil {
+					return fmt.Errorf(
+						"rotate refresh token: %w",
+						result.Error,
+					)
+				}
 
-			if result.RowsAffected != 1 {
-				return ErrInvalidGrant
+				if result.RowsAffected != 1 {
+					return ErrInvalidGrant
+				}
 			}
 
 			// Absolute chain cap: the replacement never outlives

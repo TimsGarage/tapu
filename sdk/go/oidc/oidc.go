@@ -101,9 +101,10 @@ type cachedSession struct {
 }
 
 // refreshCacheTTL bounds how long a rotated refresh token maps to its
-// replacement. Long enough for in-flight request bursts, short enough that
-// a stolen old token gains nothing.
-const refreshCacheTTL = 2 * time.Minute
+// replacement. Long enough to bridge concurrent requests and out-of-order
+// browser cookie updates (the race that used to death-spiral sessions into
+// a logout), short enough that a stolen old token gains nothing.
+const refreshCacheTTL = 10 * time.Minute
 
 // NewClient creates the client and the token verifier.
 func NewClient(cfg Config) (*Client, error) {

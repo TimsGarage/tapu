@@ -196,10 +196,14 @@ response then includes `refresh_token` and `refresh_expires_in`.
 
 Refresh tokens are **rotated** on every use: `grant_type=refresh_token`
 returns a new refresh token and invalidates the presented one. Replaying an
-already-rotated token revokes the entire token family (replay detection) and
-records a `refresh_token.replayed` audit event. Replays within 60 seconds of
-rotation are treated as concurrent legitimate refreshes: the grant fails but
-the family survives. Each refresh re-checks that the user is active, the
+already-rotated token **outside a 60-second grace window** revokes the
+entire token family (replay detection) and records a `refresh_token.replayed`
+audit event. **Within** the grace window a replay is treated as a concurrent
+legitimate refresh (browser cookie-jar vs. rotation race, multi-instance
+deployments): the grant succeeds and mints a new pair, so concurrent
+refreshes converge instead of death-spiraling into a logout. The family may
+temporarily fork — both tokens stay valid — which is the accepted leeway
+tradeoff. Each refresh re-checks that the user is active, the
 client and service are enabled, and both still have access grants — disabling
 any of them kills the session at the next refresh. Default lifetime: 7 days
 sliding (`RefreshTokenTTL`), capped at 30 days absolute per token family
